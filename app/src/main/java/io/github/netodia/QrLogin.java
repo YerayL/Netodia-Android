@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package io.github.netodia;
+
+import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.*;
+import android.widget.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import java.io.IOException;
+import java.util.concurrent.Future;
+import static io.github.netodia.Art.*;
+import static io.github.netodia.Ui.*;
+
+/** Each login prompt owns an isolated, short-lived session until the user confirms it. */
+final class QrLogin {
+    private final MainActivity a;
+    private final AlertDialog dialog;
+    private final TextView status;
+    private final ImageView qr;
+    private final CheckBox remember;
+    private final int edge;
+    private Future<?> polling;
+    private volatile CloudSession pending;
+    private volatile boolean closed;
+
+    QrLogin(MainActivity activity,Runnable success) {
+        a=activity;
+        LinearLayout panel=a.box(true);a.pad(panel,14,10);
+        a.put(panel,a.text("登录网易云音乐",18,INK,true),AUTO,32);
+        a.gap(panel,6);
+        edge=a.dp(Math.max(128,Math.min(240,Math.min(a.width()-98,a.height()-226))));
+        qr=a.put(panel,new ImageView(a),edge,edge);
+        qr.setContentDescription("网易云音乐登录二维码");
+        status=a.put(panel,a.words("正在获取登录二维码…",14,SUB),FILL,AUTO);a.pad(status,0,8);
+        remember=new CheckBox(a);
+        if(Build.VERSION.SDK_INT>=23){
+            remember.setText("在此设备加密保存登录状态");remember.setTextSize(13);remember.setTextColor(INK);
+            a.put(panel,remember,AUTO,42);
+        }else a.put(panel,a.words("本次登录仅在应用进程内有效",12,HINT),FILL,AUTO);
+        panel.setBackgroundColor(PANEL);
+        ScrollView scroll=new ScrollView(a);scroll.addView(panel);
+        dialog=new AlertDialog.Builder(a).setView(scroll).setNegativeButton("取消",null)
+                .setNeutralButton("其他登录",(d,i)->a.passwordLogin(success))
+                .setPositiveButton("刷新",null).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d->{closed=true;cancel();});
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->begin(success));
+        begin(success);
+    }
+    void close(){closed=true;cancel();dialog.dismiss();}
+    private void cancel(){
+        CloudSession s=pending;pending=null;
+        if(polling!=null)polling.cancel(true);
+        if(s!=null)s.logout();
+    }
+    private void update(CloudSession s,String text,Bitmap image){
+        a.runOnUiThread(()->{
+            if(closed||s!=pending)return;
+            status.setText(text);
+            qr.setVisibility(image==null?View.GONE:View.VISIBLE);qr.setImageBitmap(image);
+        });
+    }
+    private void begin(Runnable success){
+        cancel();
+        CloudSession s;
+        try{s=new CloudSession();}catch(RuntimeException ex){status.setText("此设备无法建立安全会话");return;}
+        pending=s;
+        update(s,"正在获取登录二维码…",null);
+        polling=a.io.submit(()->{
+            try{
+                String key=s.qrKey();
+                if(closed||pending!=s)return;
+                Bitmap image=render(CloudSession.qrUrl(key),edge);
+                update(s,"使用另一台设备的网易云音乐扫一扫",image);
+                long expiry=SystemClock.elapsedRealtime()+155000;
+                int attempts=0;
+                while(!closed && pending==s && SystemClock.elapsedRealtime()<expiry){
+                    Thread.sleep(1900);
+                    if(closed||pending!=s)return;
+                    int state;
+                    try{state=s.qrCheck(key);attempts=0;}
+                    catch(IOException network){if(++attempts<3)continue;throw network;}
+                    if(state==800)break;
+                    if(state==802)update(s,"已扫码，请在网易云音乐中确认登录",image);
+                    if(state==803){
+                        update(s,"已授权，正在读取账号…",null);
+                        CloudSession.Profile p=s.profile();
+                        a.runOnUiThread(()->{
+                            if(closed||s!=pending||a.isFinishing())return;
+                            pending=null;
+                            CloudMusic.activate(a,s,p,remember.isChecked());
+                            dialog.dismiss();success.run();
+                        });return;
+                    }
+                }
+                update(s,"二维码已过期，请刷新",null);
+            }catch(InterruptedException cancelled){Thread.currentThread().interrupt();}
+            catch(javax.net.ssl.SSLException tls){update(s,"安全连接失败，请检查系统日期和证书",null);}
+            catch(CloudSession.AuthException rejected){update(s,"登录未获确认，请刷新后重试",null);}
+            catch(Exception unavailable){update(s,"登录服务暂不可用，请检查网络后刷新",null);}
+        });
+    }
+    static Bitmap render(String content,int edge) throws Exception{
+        BitMatrix bits=new QRCodeWriter().encode(content, BarcodeFormat.QR_CODE,edge,edge);
+        int w=bits.getWidth(),h=bits.getHeight();
+        Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.RGB_565);
+        int[] row=new int[w];
+        for(int y=0;y<h;y++){
+            for(int x=0;x<w;x++)row[x]=bits.get(x,y)?0xff000000:0xffffffff;
+            out.setPixels(row,0,w,0,y,w,1);
+        }
+        return out;
+    }
+}

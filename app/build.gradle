@@ -1,0 +1,36 @@
+plugins {
+    id 'com.android.application'
+}
+
+dependencies {
+    // Local QR encoding only. No camera, browser or external QR service.
+    implementation 'com.google.zxing:core:3.3.3'
+}
+
+android {
+    namespace 'io.github.netodia'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.netodia'
+        minSdk 16
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    lint {
+        abortOnError true
+        // All UI strings are Chinese in this first edition.
+        disable 'SetTextI18n', 'HardcodedText'
+    }
+}
+

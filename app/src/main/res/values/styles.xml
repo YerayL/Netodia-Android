@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Netodia</string>
+    <style name="AppTheme" parent="android:style/Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">#181825</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
