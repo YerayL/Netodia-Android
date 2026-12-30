@@ -159,10 +159,10 @@ final class English {
         m.put("无损优先", "Prefer lossless");
         m.put("本机安全存储不可用，本次仅在内存中登录", "Secure storage unavailable. You’ll stay signed in only for this session.");
         m.put("登录状态已改变", "Sign-in status changed");
-        m.put("请先在「发现」中登录网易云音乐", "Sign in to NetEase Cloud Music in Discover first");
+        m.put("请先在「我的」中登录网易云音乐", "Sign in to NetEase Cloud Music under Me first");
         m.put("登录状态已改变，请重新登录", "Session changed. Sign in again.");
         m.put("歌曲编号无效", "Invalid track ID");
-        m.put("登录已失效，请在「发现」中重新登录", "Session expired. Sign in again in Discover.");
+        m.put("登录已失效，请在「我的」中重新登录", "Session expired. Sign in again under Me.");
         m.put("无法读取播放信息", "Could not load playback information");
         m.put("当前账号或所在地区无法播放此歌曲", "Your account or region cannot play this track");
         m.put("当前账号仅可试听，未获得完整播放权限", "Your account has preview access only. Full playback is unavailable.");

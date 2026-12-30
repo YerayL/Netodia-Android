@@ -63,6 +63,64 @@ final class Art extends Drawable {
         c.scale(side/24f,side/24f);
         stroke(color,1.9f);
         switch(key) {
+            case "home":
+                path(c,2.5f,10.5f,12,2.8f,21.5f,10.5f);
+                path(c,4.6f,9,4.6f,20.5f,9.5f,20.5f,9.5f,14,14.5f,14,14.5f,20.5f,19.4f,20.5f,19.4f,9);
+                break;
+            case "radio":
+                for(float radius=5.5f;radius<=9.5f;radius+=4) {
+                    RectF ring=new RectF(12-radius,10-radius,12+radius,10+radius);
+                    c.drawArc(ring,-46,92,false,p);c.drawArc(ring,134,92,false,p);
+                }
+                path(c,8.7f,21,12,10,15.3f,21);line(c,9.8f,18,14.2f,18);
+                fill(color);c.drawCircle(12,10,2.1f,p);break;
+            case "user":
+                c.drawCircle(12,7.3f,4.2f,p);
+                Path shoulders=new Path();shoulders.moveTo(3.8f,20.8f);
+                shoulders.cubicTo(4.3f,12.2f,19.7f,12.2f,20.2f,20.8f);
+                c.drawPath(shoulders,p);break;
+            case "settings":
+                path(c,10.3f,2.4f,13.7f,2.4f,14.2f,4.6f,15.7f,5.2f,17.6f,4,20,6.4f,
+                        18.8f,8.3f,19.4f,9.8f,21.6f,10.3f,21.6f,13.7f,19.4f,14.2f,
+                        18.8f,15.7f,20,17.6f,17.6f,20,15.7f,18.8f,14.2f,19.4f,
+                        13.7f,21.6f,10.3f,21.6f,9.8f,19.4f,8.3f,18.8f,6.4f,20,4,17.6f,
+                        5.2f,15.7f,4.6f,14.2f,2.4f,13.7f,2.4f,10.3f,4.6f,9.8f,
+                        5.2f,8.3f,4,6.4f,6.4f,4,8.3f,5.2f,9.8f,4.6f,10.3f,2.4f);
+                c.drawCircle(12,12,3.2f,p);break;
+            case "calendar":
+                c.drawRoundRect(new RectF(3,5,21,21),2.6f,2.6f,p);
+                line(c,7.5f,2.6f,7.5f,7.2f);line(c,16.5f,2.6f,16.5f,7.2f);
+                line(c,3,10,21,10);path(c,8.5f,15.3f,11,17.7f,15.8f,13);break;
+            case "chart":
+                path(c,3,20.5f,3,10,9,10,9,4,15,4,15,13,21,13,21,20.5f,3,20.5f);
+                line(c,9,10,9,20.5f);line(c,15,13,15,20.5f);break;
+            case "radar":
+                c.drawCircle(12,12,9.4f,p);
+                c.drawArc(new RectF(6.8f,6.8f,17.2f,17.2f),42,235,false,p);
+                line(c,12,12,18.6f,5.4f);
+                fill(color);c.drawCircle(12,12,1.6f,p);c.drawCircle(17.2f,12.2f,1.5f,p);break;
+            case "link":
+                c.rotate(-45,12,12);
+                c.drawArc(new RectF(1.2f,8,9.2f,16),90,180,false,p);
+                line(c,5.2f,8,10,8);line(c,5.2f,16,10,16);
+                c.drawArc(new RectF(14.8f,8,22.8f,16),-90,180,false,p);
+                line(c,14,8,18.8f,8);line(c,14,16,18.8f,16);line(c,7.8f,12,16.2f,12);break;
+            case "artist":
+                c.drawRoundRect(new RectF(8.6f,2.4f,15.4f,13.6f),3.4f,3.4f,p);
+                c.drawArc(new RectF(5,3.4f,19,17.4f),0,180,false,p);
+                line(c,12,17.4f,12,21.3f);line(c,8.6f,21.3f,15.4f,21.3f);break;
+            case "star":
+                path(c,12,2.5f,15,8.5f,21.6f,9.5f,16.8f,14.2f,18,20.8f,
+                        12,17.6f,6,20.8f,7.2f,14.2f,2.4f,9.5f,9,8.5f,12,2.5f);break;
+            case "headphones":
+                c.drawArc(new RectF(2.8f,3,21.2f,21.4f),180,180,false,p);
+                line(c,2.8f,12.2f,2.8f,16);line(c,21.2f,12.2f,21.2f,16);
+                c.drawRoundRect(new RectF(2.8f,12.5f,7.7f,20.5f),2,2,p);
+                c.drawRoundRect(new RectF(16.3f,12.5f,21.2f,20.5f),2,2,p);break;
+            case "refresh":
+                RectF loop=new RectF(3.1f,3.1f,20.9f,20.9f);
+                c.drawArc(loop,193,151,false,p);path(c,20.6f,4.6f,20.6f,9.6f,15.6f,9.6f);
+                c.drawArc(loop,13,151,false,p);path(c,3.4f,19.4f,3.4f,14.4f,8.4f,14.4f);break;
             case "search": c.drawCircle(10.5f,10.5f,7.2f,p); line(c,16,16,21,21); break;
             case "back": path(c,15,5,8,12,15,19); break;
             case "down": path(c,5,9,12,16,19,9); break;

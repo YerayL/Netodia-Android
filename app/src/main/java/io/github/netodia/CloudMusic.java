@@ -94,7 +94,7 @@ final class CloudMusic {
     }
     static CloudSession required() throws IOException {
         CloudSession s=session;
-        if(s==null||!s.isSignedIn())throw new PlaybackException(Lang.t("请先在「发现」中登录网易云音乐"));
+        if(s==null||!s.isSignedIn())throw new PlaybackException(Lang.t("请先在「我的」中登录网易云音乐"));
         return s;
     }
     static void ensure(CloudSession s) throws IOException{
@@ -113,7 +113,7 @@ final class CloudMusic {
             JSONObject answer=s.request("/api/song/enhance/player/url",params);
             ensure(s);
             return authorizedUrl(answer,id);
-        }catch(CloudSession.AuthException e){throw new PlaybackException(Lang.t("登录已失效，请在「发现」中重新登录"));}
+        }catch(CloudSession.AuthException e){throw new PlaybackException(Lang.t("登录已失效，请在「我的」中重新登录"));}
         catch(JSONException bad){throw new PlaybackException(Lang.t("无法读取播放信息"));}
     }
     static String authorizedUrl(JSONObject answer,long id) throws IOException {
@@ -263,4 +263,3 @@ final class CloudMusic {
         return new Page(rows,end<ids.length);
     }
 }
-

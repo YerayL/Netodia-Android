@@ -53,7 +53,7 @@ final class PreferencesPanel {
     }
     private static String version(MainActivity a){
         try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}
-        catch(Exception e){return "0.2.0";}
+        catch(Exception e){return "0.3.0";}
     }
     static String report(MainActivity a){
         return "Netodia "+version(a)+"\nAndroid SDK "+Build.VERSION.SDK_INT+"\nLocal: "+a.local.size()+
