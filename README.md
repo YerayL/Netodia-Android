@@ -1,8 +1,12 @@
-# Netodia Android 0.1.0
+# Netodia Android 0.1.1
 
 这是 [HELPMEEADICE/Netodia](https://github.com/HELPMEEADICE/Netodia/tree/306b4a1037f5954843ee2a4092e7f2cd5f9bf307) 的独立 Android 移植版。应用使用原生 Java 控件和系统 MediaPlayer，沿用原项目图标、配色、播放模式及网易云账号接口设计。第三方客户端与网易云音乐无隶属关系。
 
 最低系统 Android 4.1（API 16），编译和目标版本 API 35。应用 ID 为 `io.github.netodia`。不依赖 Google Play 服务，无需 Rust 运行时，不包含原生 CPU 专用库。
+
+## 0.1.1 更新
+
+修复高密度屏幕登录二维码左右被裁切的问题。二维码的 dp 尺寸只在创建位图时转换一次，显示区域会按弹窗可用宽度收缩并保持正方形。保留登录窗口防截屏设置。
 
 ## 使用
 

@@ -22,7 +22,7 @@ final class QrLogin {
     private final TextView status;
     private final ImageView qr;
     private final CheckBox remember;
-    private final int edge;
+    private final int edgePx;
     private Future<?> polling;
     private volatile CloudSession pending;
     private volatile boolean closed;
@@ -32,8 +32,18 @@ final class QrLogin {
         LinearLayout panel=a.box(true);a.pad(panel,14,10);
         a.put(panel,a.text("登录网易云音乐",18,INK,true),AUTO,32);
         a.gap(panel,6);
-        edge=a.dp(Math.max(128,Math.min(240,Math.min(a.width()-98,a.height()-226))));
-        qr=a.put(panel,new ImageView(a),edge,edge);
+        // Ui.put converts every positive argument from dp to px. The bitmap
+        // already has physical pixels, so let the dialog measure a square
+        // constrained by its content width, including OEM insets and padding.
+        edgePx=preferredEdgePx(a.width(),a.height(),a.getResources().getDisplayMetrics().density);
+        qr=a.put(panel,new ImageView(a){
+            @Override protected void onMeasure(int wSpec,int hSpec){
+                int size=Math.min(resolveSize(edgePx,wSpec),resolveSize(edgePx,hSpec));
+                setMeasuredDimension(size,size);
+            }
+        },AUTO,AUTO);
+        qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        qr.setBackgroundColor(0xffffffff);
         qr.setContentDescription("网易云音乐登录二维码");
         status=a.put(panel,a.words("正在获取登录二维码…",14,SUB),FILL,AUTO);a.pad(status,0,8);
         remember=new CheckBox(a);
@@ -75,7 +85,7 @@ final class QrLogin {
             try{
                 String key=s.qrKey();
                 if(closed||pending!=s)return;
-                Bitmap image=render(CloudSession.qrUrl(key),edge);
+                Bitmap image=render(CloudSession.qrUrl(key),edgePx);
                 update(s,"使用另一台设备的网易云音乐扫一扫",image);
                 long expiry=SystemClock.elapsedRealtime()+155000;
                 int attempts=0;
@@ -105,10 +115,15 @@ final class QrLogin {
             catch(Exception unavailable){update(s,"登录服务暂不可用，请检查网络后刷新",null);}
         });
     }
+    static int preferredEdgePx(int widthDp,int heightDp,float density){
+        int sideDp=Math.max(128,Math.min(240,Math.min(widthDp-98,heightDp-226)));
+        return Math.round(sideDp*density);
+    }
     static Bitmap render(String content,int edge) throws Exception{
         BitMatrix bits=new QRCodeWriter().encode(content, BarcodeFormat.QR_CODE,edge,edge);
         int w=bits.getWidth(),h=bits.getHeight();
         Bitmap out=Bitmap.createBitmap(w,h,Bitmap.Config.RGB_565);
+        out.setDensity(Bitmap.DENSITY_NONE);
         int[] row=new int[w];
         for(int y=0;y<h;y++){
             for(int x=0;x<w;x++)row[x]=bits.get(x,y)?0xff000000:0xffffffff;
