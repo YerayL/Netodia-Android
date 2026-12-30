@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -53,6 +54,79 @@ final class Lyrics {
     String line(int i) { return rows.get(i).text; }
     int timeMs(int i) { return rows.get(i).at; }
 
+    static String stamp(int ms) {
+        return String.format(Locale.US, "[%02d:%02d.%03d]", ms / 60000, ms / 1000 % 60, ms % 1000);
+    }
+
+    String asLrc() {
+        StringBuilder out = new StringBuilder();
+        for (Row row : rows) {
+            String prefix = row.at < 0 ? "" : stamp(row.at);
+            out.append(prefix).append(row.text.replace("\n","\n" + prefix)).append('\n');
+            if (row.end >= 0) out.append(stamp(row.end)).append('\n');
+        }
+        return out.toString();
+    }
+
+    static Lyrics parseCloud(String original, String translation, String romanization) {
+        Lyrics base = parse(original);
+        for (String extra : new String[]{romanization, translation}) {
+            if (extra == null || extra.trim().isEmpty()) continue;
+            Lyrics sheet;
+            try { sheet = parse(extra); } catch (IllegalArgumentException malformed) { continue; }
+            if (base.size() == 0) { base = sheet; continue; }
+            if (base.timed() != sheet.timed() || (!base.timed() && base.size() != sheet.size())) continue;
+            int j = 0;
+            for (int i=0; i<base.size() && j<sheet.size(); i++) {
+                Row row = base.rows.get(i);
+                if (base.timed()) {
+                    while (j+1 < sheet.size() && Math.abs((long)sheet.timeMs(j+1)-row.at)
+                            < Math.abs((long)sheet.timeMs(j)-row.at)) j++;
+                    if (Math.abs((long)sheet.timeMs(j)-row.at) > 150) continue;
+                }
+                String text = sheet.line(j++);
+                if (text.isEmpty() || row.text.equals(text) || row.text.endsWith("\n"+text)) continue;
+                Row joined = new Row(row.at, row.text + "\n" + text);
+                joined.end = row.end;
+                base.rows.set(i, joined);
+            }
+        }
+        return base;
+    }
+
+    static Lyrics override(Context c, Track t) {
+        try {
+            String edited = LocalIndex.get(c).lyrics(t.uri);
+            if (edited != null) return parse(edited);
+        } catch (RuntimeException ignored) {}
+        return null;
+    }
+
+    static void clearOverride(Context c, String uri) {
+        LocalIndex.get(c).lyrics(uri, null);
+    }
+
+    static Lyrics local(Context c, Track t) {
+        Lyrics own = override(c, t);
+        if (own != null) return own;
+        try {
+            String link = LocalIndex.get(c).sidecar(t.uri);
+            if (link != null && !link.isEmpty()) {
+                Lyrics sheet = read(c, Uri.parse(link));
+                if (sheet.size() > 0) return sheet;
+            }
+        } catch (IOException | RuntimeException ignored) {}
+        Lyrics neighbor = sidecar(c, t);
+        if (neighbor != null) return neighbor;
+        try {
+            AudioTags tags = AudioTags.inspect(c, t);
+            Lyrics embedded = parse(tags.get("SYLT"));
+            if (embedded.size() == 0) embedded = parse(tags.get("USLT"));
+            if (embedded.size() != 0) return embedded;
+        } catch (IOException | RuntimeException ignored) {}
+        return null;
+    }
+
     /** Return -1 during pauses, before the first timestamp, or on an untimed sheet. */
     int current(int ms) {
         if (!timed()) return -1;
@@ -68,10 +142,10 @@ final class Lyrics {
     }
 
     static Lyrics read(Context context, Uri uri) throws IOException {
-        if (!LocalLibrary.isLocal(uri)) throw new IOException("请选择本机歌词文件");
+        if (!LocalLibrary.isLocal(uri)) throw new IOException(Lang.t("请选择本机歌词文件"));
         try {
             InputStream input = context.getContentResolver().openInputStream(uri);
-            if (input == null) throw new IOException("无法打开歌词文件");
+            if (input == null) throw new IOException(Lang.t("无法打开歌词文件"));
             try {
                 return readStream(input);
             } finally {
@@ -80,7 +154,7 @@ final class Lyrics {
         } catch (SecurityException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new IOException("无法读取歌词文件", e);
+            throw new IOException(Lang.t("无法读取歌词文件"), e);
         }
     }
 
@@ -89,7 +163,7 @@ final class Lyrics {
         byte[] buffer = new byte[4096];
         int count;
         while ((count = input.read(buffer)) != -1) {
-            if (out.size() + count > MAX_BYTES) throw new IOException("歌词文件不能超过 512 KB");
+            if (out.size() + count > MAX_BYTES) throw new IOException(Lang.t("歌词文件不能超过 512 KB"));
             out.write(buffer, 0, count);
         }
         byte[] data = out.toByteArray();
@@ -106,7 +180,7 @@ final class Lyrics {
                 text = Charset.forName(encoding).newDecoder().decode(ByteBuffer.wrap(data)).toString();
             }
         }
-        if (text.indexOf('\0') >= 0) throw new IOException("请选择文本歌词文件");
+        if (text.indexOf('\0') >= 0) throw new IOException(Lang.t("请选择文本歌词文件"));
         try {
             return parse(text);
         } catch (IllegalArgumentException e) {
@@ -163,7 +237,7 @@ final class Lyrics {
         for (int from = 0; from < text.length();) {
             int end = text.indexOf('\n', from);
             if (end < 0) end = text.length();
-            if (end - from > MAX_LINE) throw new IllegalArgumentException("歌词单行过长");
+            if (end - from > MAX_LINE) throw new IllegalArgumentException(Lang.t("歌词单行过长"));
             String line = text.substring(from, end).trim();
             from = end + 1;
             Matcher tag = TAG.matcher(line);
@@ -197,7 +271,7 @@ final class Lyrics {
                 for (int ms : times) stamped.add(new Row(ms, words));
             }
             if (expanded > MAX_BYTES || stamped.size() + plain.size() > MAX_ROWS) {
-                throw new IllegalArgumentException("歌词行数过多");
+                throw new IllegalArgumentException(Lang.t("歌词行数过多"));
             }
         }
         if (stamped.isEmpty()) {
@@ -221,7 +295,7 @@ final class Lyrics {
                 if (words.isEmpty()) continue;
                 if (group.length() > 0) group.append('\n');
                 group.append(words);
-                if (group.length() > MAX_LINE) throw new IllegalArgumentException("歌词单行过长");
+                if (group.length() > MAX_LINE) throw new IllegalArgumentException(Lang.t("歌词单行过长"));
             }
             if (group.length() > 0) {
                 result.add(new Row(at, group.toString()));

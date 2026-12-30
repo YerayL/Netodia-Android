@@ -24,13 +24,13 @@ final class AccountLogin {
     AccountLogin(MainActivity host, Runnable onSuccess){
         a=host;success=onSuccess;
         LinearLayout box=a.box(true);a.pad(box,16,12);box.setBackgroundColor(PANEL);
-        a.put(box,a.text("登录网易云音乐",18,INK,true),FILL,36);
-        a.put(box,a.words("此为第三方客户端。登录请求直连网易云，不保存密码。建议优先使用扫码登录。",13,SUB),FILL,AUTO);
+        a.put(box,a.text(Lang.t("登录网易云音乐"),18,INK,true),FILL,36);
+        a.put(box,a.words(Lang.t("此为第三方客户端。登录请求直连网易云，不保存密码。建议优先使用扫码登录。"),13,SUB),FILL,AUTO);
         a.gap(box,12);
         LinearLayout row=a.put(box,a.box(false),FILL,AUTO);
-        country=field("区号",InputType.TYPE_CLASS_PHONE,5);
+        country=field(Lang.t("区号"),InputType.TYPE_CLASS_PHONE,5);
         country.setText("+86");a.put(row,country,60,52);
-        identifier=field("手机号或邮箱",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,128);
+        identifier=field(Lang.t("手机号或邮箱"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,128);
         a.put(row,identifier,0,52,1);
         identifier.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence t,int s,int c,int e){}
@@ -39,15 +39,15 @@ final class AccountLogin {
                 country.setVisibility(t.toString().contains("@")?View.GONE:View.VISIBLE);
             }
         });
-        password=field("密码",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,128);
+        password=field(Lang.t("密码"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,128);
         a.put(box,password,FILL,52);
-        remember=new CheckBox(a);remember.setText("加密保存登录状态");remember.setTextSize(13);
+        remember=new CheckBox(a);remember.setText(Lang.t("加密保存登录状态"));remember.setTextSize(13);
         if(Build.VERSION.SDK_INT>=23)a.put(box,remember,FILL,44);
         feedback=a.put(box,a.words("",13,AQUA),FILL,AUTO);
-        if(Build.VERSION.SDK_INT<23)feedback.setText("仅在本次应用进程中登录");
+        if(Build.VERSION.SDK_INT<23)feedback.setText(Lang.t("仅在本次应用进程中登录"));
         ScrollView scroll=new ScrollView(a);scroll.addView(box);
-        dialog=new AlertDialog.Builder(a).setView(scroll).setNegativeButton("取消",null)
-                .setPositiveButton("登录",null).create();
+        dialog=new AlertDialog.Builder(a).setView(scroll).setNegativeButton(Lang.t("取消"),null)
+                .setPositiveButton(Lang.t("登录"),null).create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.setOnDismissListener(d->cancel());
@@ -65,15 +65,15 @@ final class AccountLogin {
         String code=country.getText().toString().trim().replaceFirst("^\\+","");
         boolean email=id.contains("@");
         if(id.isEmpty()||(!email&&(!code.matches("[0-9]{1,4}")||!id.matches("[0-9]{5,16}")))){
-            feedback.setText("请检查手机号和区号，或输入邮箱");return;
+            feedback.setText(Lang.t("请检查手机号和区号，或输入邮箱"));return;
         }
-        if(password.length()==0){feedback.setText("请输入密码");return;}
+        if(password.length()==0){feedback.setText(Lang.t("请输入密码"));return;}
         CloudSession s;
-        try{s=new CloudSession();}catch(RuntimeException error){feedback.setText("设备无法建立安全会话");return;}
+        try{s=new CloudSession();}catch(RuntimeException error){feedback.setText(Lang.t("设备无法建立安全会话"));return;}
         pending=s;
         char[] secret=new char[password.length()];
         password.getText().getChars(0,secret.length,secret,0);password.getText().clear();
-        lock(true);feedback.setText("正在登录…");
+        lock(true);feedback.setText(Lang.t("正在登录…"));
         a.io.execute(()->{
             try{
                 if(Thread.currentThread().isInterrupted())return;
@@ -85,8 +85,8 @@ final class AccountLogin {
                     dialog.dismiss();success.run();
                 });
             }catch(CloudSession.LoginException error){failed(s,error.getMessage());}
-            catch(javax.net.ssl.SSLException tls){failed(s,"安全连接失败，请检查系统日期和证书");}
-            catch(Exception error){failed(s,"登录失败，请检查网络或改用扫码登录");}
+            catch(javax.net.ssl.SSLException tls){failed(s,Lang.t("安全连接失败，请检查系统日期和证书"));}
+            catch(Exception error){failed(s,Lang.t("登录失败，请检查网络或改用扫码登录"));}
             finally{Arrays.fill(secret,'\0');}
         });
     }

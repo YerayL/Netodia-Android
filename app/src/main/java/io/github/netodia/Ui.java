@@ -13,10 +13,11 @@ import static io.github.netodia.Art.*;
 
 abstract class Ui extends Activity {
     static final int FILL=-1, AUTO=-2;
-    int dp(float x) { return Math.round(x * getResources().getDisplayMetrics().density); }
+    float scale=1f;
+    int dp(float x) { return Math.round(x * scale * getResources().getDisplayMetrics().density); }
     int dim(int n) { return n>0?dp(n):n; }
-    int width() { return getResources().getConfiguration().screenWidthDp; }
-    int height() { return getResources().getConfiguration().screenHeightDp; }
+    int width() { return (int)(getResources().getConfiguration().screenWidthDp/scale); }
+    int height() { return (int)(getResources().getConfiguration().screenHeightDp/scale); }
     LinearLayout box(boolean vertical) {
         LinearLayout l=new LinearLayout(this);
         l.setOrientation(vertical?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
@@ -41,12 +42,12 @@ abstract class Ui extends Activity {
     }
     Drawable touch(int col,int r) {
         StateListDrawable s=new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_pressed},round(col==ACCENT?0xffe0c6ff:0xff48435f,r));
-        s.addState(new int[]{android.R.attr.state_focused},round(col==ACCENT?0xffe0c6ff:0xff48435f,r));
+        s.addState(new int[]{android.R.attr.state_pressed},round(col==ACCENT?blend(ACCENT,INK,20):blend(PANEL,ACCENT,24),r));
+        s.addState(new int[]{android.R.attr.state_focused},round(col==ACCENT?blend(ACCENT,INK,20):blend(PANEL,ACCENT,24),r));
         s.addState(new int[]{},round(col,r));return s;
     }
     TextView text(String val,int size,int col,boolean bold) {
-        TextView v=new TextView(this);v.setText(val);v.setTextSize(size);v.setTextColor(col);
+        TextView v=new TextView(this);v.setText(val);v.setTextSize(size*scale);v.setTextColor(col);
         if(bold)v.setTypeface(Typeface.DEFAULT_BOLD);
         v.setGravity(Gravity.CENTER_VERTICAL);v.setSingleLine();v.setEllipsize(TextUtils.TruncateAt.END);
         return v;
@@ -85,7 +86,7 @@ abstract class Ui extends Activity {
     interface Answer { void answer(String value); }
     void choose(String title,String[] options,Choice action){
         new AlertDialog.Builder(this).setTitle(title).setItems(options,(d,i)->action.choose(i))
-                .setNegativeButton("取消",null).show();
+                .setNegativeButton(Lang.t("取消"),null).show();
     }
     void prompt(String title, String hint,String initial,String action,Answer callback) {
         EditText input=new EditText(this); input.setSingleLine();input.setTextSize(16);input.setHint(hint);
@@ -93,12 +94,12 @@ abstract class Ui extends Activity {
         input.setImeOptions(EditorInfo.IME_ACTION_DONE);
         LinearLayout wrap=box(true);pad(wrap,20,4);put(wrap,input,FILL,AUTO);
         AlertDialog d=new AlertDialog.Builder(this).setTitle(title).setView(wrap)
-                .setNegativeButton("取消",null).setPositiveButton(action,null).create();
+                .setNegativeButton(Lang.t("取消"),null).setPositiveButton(action,null).create();
         d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v-> {
             String value=input.getText().toString().trim();
-            if(value.length()==0){input.setError("请填写内容");return;}
+            if(value.length()==0){input.setError(Lang.t("请填写内容"));return;}
             d.dismiss();callback.answer(value);
         });
         input.setOnEditorActionListener((v,id,event)->{
@@ -107,7 +108,7 @@ abstract class Ui extends Activity {
         });
     }
     void confirm(String title, String message, String action,Runnable yes){
-        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton("取消",null)
+        new AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton(Lang.t("取消"),null)
                 .setPositiveButton(action,(d,i)->yes.run()).show();
     }
 }

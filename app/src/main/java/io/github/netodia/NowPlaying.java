@@ -57,8 +57,7 @@ final class NowPlaying {
             @Override public void onViewAttachedToWindow(View v) {}
             @Override public void onViewDetachedFromWindow(View v) { cancelLyrics(); }
         });
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff302a45, 0xff222134, BG}));
+        backdrop(null);
         header(screen);
         LinearLayout body = a.put(screen, a.box(!wide), FILL, 0, 1);
         int side = wide ? Math.max(8, (a.width() - 1040) / 2)
@@ -72,8 +71,10 @@ final class NowPlaying {
                 super.onMeasure(w, h);
             }
         };
-        cover = new Art.Cover(a, a.dp(18));
-        cover.setContentDescription("查看歌词");
+        cover = new Art.Cover(a, a.dp(18)){
+            @Override public void setImageBitmap(android.graphics.Bitmap b){super.setImageBitmap(b);backdrop(b);}
+        };
+        cover.setContentDescription(Lang.t("查看歌词"));
         cover.setFocusable(true);
         cover.setOnClickListener(v -> tab(true));
         stage.addView(cover, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
@@ -90,20 +91,34 @@ final class NowPlaying {
         refresh();
     }
 
+    private void backdrop(android.graphics.Bitmap b){
+        int tone=ACCENT;
+        if(b!=null&&a.getSharedPreferences("ui",0).getBoolean("adaptive",true)){
+            int best=-1;
+            for(int i=1;i<=6;i++)for(int j=1;j<=6;j++){
+                int color=b.getPixel(b.getWidth()*i/7,b.getHeight()*j/7);
+                int r=android.graphics.Color.red(color),g=android.graphics.Color.green(color),blue=android.graphics.Color.blue(color);
+                int score=Math.max(r,Math.max(g,blue))-Math.min(r,Math.min(g,blue));
+                if(best<score){tone=color;best=score;}
+            }
+        }
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{blend(BG,tone,26),blend(BG,tone,10),BG}));
+    }
     private void header(LinearLayout screen) {
         LinearLayout bar = a.put(screen, a.box(false), FILL, compact ? 48 : 60);
         a.pad(bar, 8, 0);
-        a.put(bar, a.icon("down", 24, INK, "收起播放器", v -> a.back()), 48, 48);
+        a.put(bar, a.icon("down", 24, INK, Lang.t("收起播放器"), v -> a.back()), 48, 48);
         a.spacer(bar);
         LinearLayout tabs = a.put(bar, a.box(false), AUTO, 38);
-        tabs.setBackground(a.round(0x660d0c18, 22));
+        tabs.setBackground(a.round(PANEL, 22));
         a.pad(tabs, 3, 3);
-        coverTab = a.put(tabs, a.button("封面", 0, INK, v -> tab(false)), 68, 32);
-        lyricsTab = a.put(tabs, a.button("歌词", 0, INK, v -> tab(true)), 68, 32);
+        coverTab = a.put(tabs, a.button(Lang.t("封面"), 0, INK, v -> tab(false)), 68, 32);
+        lyricsTab = a.put(tabs, a.button(Lang.t("歌词"), 0, INK, v -> tab(true)), 68, 32);
         a.pad(coverTab, 0, 0);
         a.pad(lyricsTab, 0, 0);
         a.spacer(bar);
-        a.put(bar, a.icon("more", 24, INK, "歌曲选项", v -> {
+        a.put(bar, a.icon("more", 24, INK, Lang.t("歌曲选项"), v -> {
             if (track != null) a.songOptions(track);
         }), 48, 48);
     }
@@ -124,7 +139,7 @@ final class NowPlaying {
     private void styleTab(TextView label, boolean selected) {
         label.setSelected(selected);
         label.setTextColor(selected ? INK : SUB);
-        label.setBackground(a.touch(selected ? 0xff514267 : 0, 18));
+        label.setBackground(a.touch(selected ? SOFT : 0, 18));
     }
 
     private LinearLayout controls() {
@@ -134,11 +149,13 @@ final class NowPlaying {
         title = a.put(labels, a.text("", compact ? 20 : 23, INK, true), FILL, AUTO);
         a.gap(labels, 3);
         artist = a.put(labels, a.text("", 14, SUB, false), FILL, AUTO);
-        like = a.put(info, a.icon("heart", 24, SUB, "喜欢", v -> {
+        a.put(info,a.icon("wave",22,ACCENT,Lang.t("音频与播放"),v->AudioSettings.show(a)),48,48);
+        like = a.put(info, a.icon("heart", 24, SUB, Lang.t("喜欢"), v -> {
             if (track != null) a.toggleLike(track);
         }), 48, 48);
         if (!compact) a.gap(panel, 10);
 
+        a.put(panel,AudioSettings.spectrum(a),FILL,compact?22:36);
         seek = a.put(panel, new Timeline(), FILL, compact ? 32 : 38);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
@@ -162,19 +179,19 @@ final class NowPlaying {
         a.gap(panel, compact ? 4 : 14);
         int diameter = compact ? 56 : 66;
         LinearLayout buttons = a.put(panel, a.box(false), FILL, diameter);
-        mode = slot(buttons, "mode0", 22, "播放模式", v -> {
+        mode = slot(buttons, "mode0", 22, Lang.t("播放模式"), v -> {
             if (a.player == null) return;
             a.player.cycleMode();
             a.toast(a.player.modeName());
         });
-        slot(buttons, "prev", 26, "上一首", v -> { if (a.player != null) a.player.previous(); });
-        play = a.put(buttons, a.icon("play", 28, BG, "播放", v -> {
+        slot(buttons, "prev", 26, Lang.t("上一首"), v -> { if (a.player != null) a.player.previous(); });
+        play = a.put(buttons, a.icon("play", 28, BG, Lang.t("播放"), v -> {
             if (a.player != null) a.player.toggle();
         }), diameter, diameter);
         play.setBackground(a.touch(ACCENT, 40));
         a.pad(play, diameter / 4, diameter / 4);
-        slot(buttons, "next", 26, "下一首", v -> { if (a.player != null) a.player.next(); });
-        queue = slot(buttons, "lists", 24, "播放队列", v -> a.showQueue());
+        slot(buttons, "next", 26, Lang.t("下一首"), v -> { if (a.player != null) a.player.next(); });
+        queue = slot(buttons, "lists", 24, Lang.t("播放队列"), v -> a.showQueue());
         return panel;
     }
 
@@ -192,7 +209,7 @@ final class NowPlaying {
             super(a);
             a.pad(this, 8, 0);
             setBackgroundColor(0);
-            setContentDescription("播放进度");
+            setContentDescription(Lang.t("播放进度"));
             ink.setStrokeCap(Paint.Cap.ROUND);
             ink.setStrokeWidth(a.dp(4));
         }
@@ -214,25 +231,27 @@ final class NowPlaying {
         if (p == null || p.current() == null) return;
         Track t = p.current();
         boolean changed = track != t;
-        if (changed) {
+        if (changed||reload) {
             track = t;
+            Track shown=LocalLibrary.display(a,t);
             dragging = false;
-            title.setText(t.title);
-            artist.setText(t.artist + (TextUtils.isEmpty(t.album) || "未知专辑".equals(t.album)
-                    ? "" : "  ·  " + t.album));
+            title.setText(shown.title);
+            artist.setText(Lang.artist(shown.artist) + (TextUtils.isEmpty(shown.album) || "未知专辑".equals(shown.album)
+                    ? "" : "  ·  " + shown.album));
+            backdrop(null);
             cover.setImageDrawable(new Art.Sleeve(false, a.dp(18), t.uri.hashCode()));
             a.covers.load(cover, t, a.dp(Math.min(430, Math.min(a.width(), a.height()))));
         }
-        boolean liked = a.store.contains(LibraryStore.FAVORITES, t);
+        boolean liked = t.isCloud()?a.cloud.liked(t):a.store.contains(LibraryStore.FAVORITES, t);
         like.setImageDrawable(new Art(liked ? "liked" : "heart", liked ? ROSE : SUB));
-        like.setContentDescription(liked ? "取消喜欢" : "喜欢");
+        like.setContentDescription(liked ? Lang.t("取消喜欢") : Lang.t("喜欢"));
         play.setImageDrawable(new Art(p.isPlaying() ? "pause" : "play", BG));
-        play.setContentDescription(p.isPlaying() ? "暂停" : "播放");
-        status.setText(!t.isCloud() ? "" : p.isPreparing() ? "正在缓冲…"
-                : p.isPlaying() ? "云端播放" : "云端歌曲");
+        play.setContentDescription(p.isPlaying() ? Lang.t("暂停") : Lang.t("播放"));
+        status.setText(!t.isCloud() ? "" : p.isPreparing() ? Lang.t("正在缓冲…")
+                : p.isPlaying() ? Lang.t("云端播放") : Lang.t("云端歌曲"));
         mode.setImageDrawable(new Art("mode" + p.mode(), p.mode() == 0 ? SUB : ACCENT));
-        mode.setContentDescription(p.modeName() + "，点击切换");
-        queue.setContentDescription("播放队列，共 " + p.queue().size() + " 首");
+        mode.setContentDescription(p.modeName() + Lang.t("，点击切换"));
+        queue.setContentDescription(Lang.t("播放队列，共 ") + p.queue().size() + Lang.t(" 首"));
         String uri = a.store.lyricUri(t);
         if (changed || reload || !TextUtils.equals(uri, link)) {
             cancelLyrics();
@@ -243,14 +262,18 @@ final class NowPlaying {
             lyrics = null;
             rows.notifyDataSetChanged();
             if (showingLyrics) loadLyrics();
-            else if (!changed && link != null) tab(true);
+            else if (!changed && !TextUtils.isEmpty(link)) tab(true);
         }
         tick();
     }
 
+    void invalidateLyrics(){reload=true;refresh();}
     void tick() {
         PlayerService p = a.player;
         if (p == null || track == null || track != p.current() || dragging) return;
+        long left=p.sleepRemaining();
+        String state=left<0?Lang.t("本曲结束"):left>0?clock(left):!track.isCloud()?"":p.isPreparing()?Lang.t("正在缓冲…"):p.isPlaying()?Lang.t("云端播放"):Lang.t("云端歌曲");
+        if(!state.contentEquals(status.getText()))status.setText(state);
         int pos = p.position(), total = p.duration();
         if (seek.getMax() != total) seek.setMax(total);
         seek.setEnabled(total > 0);
@@ -303,11 +326,16 @@ final class NowPlaying {
         });
         message = a.put(sheet, a.words("", 15, SUB), FILL, AUTO);
         a.pad(message, 0, 10);
-        pick = a.put(sheet, a.button("选择歌词", SOFT, INK, v -> {
+        LinearLayout actions=a.put(sheet,a.box(false),FILL,40);
+        actions.setGravity(Gravity.CENTER);
+        pick = a.put(actions, a.button(Lang.t("选择歌词"), SOFT, INK, v -> {
             reload = true;
             a.pickLyrics();
         }), AUTO, 38);
-        a.symbol(pick, "folder", ACCENT, 18);
+        a.pad(pick,8,0);
+        a.gap(actions,5);
+        TextView edit=a.put(actions,a.button(Lang.t("管理歌词"),SOFT,INK,v->{if(track!=null)a.tools.lyrics(track,lyrics);}),AUTO,38);
+        a.pad(edit,8,0);
         a.gap(sheet, 8);
     }
 
@@ -325,24 +353,25 @@ final class NowPlaying {
         loaded = true;
         lines.setVisibility(View.GONE);
         message.setVisibility(View.VISIBLE);
-        message.setText("正在读取歌词…");
-        pick.setText("选择歌词");
+        message.setText(Lang.t("正在读取歌词…"));
+        pick.setText(Lang.t("选择歌词"));
         final int id = ++request;
         final Track song = track;
         final String source = link;
         lyricTask = a.io.submit(() -> {
             if (id != request) return;
-            Lyrics data = null;
-            if (source != null) {
+            Lyrics data = Lyrics.override(a,song);
+            if (data==null&&!TextUtils.isEmpty(source)) {
                 try { data = Lyrics.read(a, Uri.parse(source)); }
                 catch (IOException | SecurityException ignored) { }
             }
             if (id != request || Thread.currentThread().isInterrupted()) return;
             if (data == null || data.size() == 0) {
-                if (song.isCloud()) {
+                if(!song.isCloud())data=Lyrics.local(a,song);
+                if ((data==null||data.size()==0)&&(song.isCloud()||CloudMusic.hasMatch(a,song))) {
                     try { data = CloudMusic.lyrics(a.getApplicationContext(), song); }
                     catch (IOException | RuntimeException ignored) { /* Keep local import available. */ }
-                } else data = Lyrics.sidecar(a, song);
+                }
             }
             final Lyrics result = data;
             a.runOnUiThread(() -> {
@@ -351,14 +380,14 @@ final class NowPlaying {
                 lyricTask = null;
                 if (result == null || result.size() == 0) {
                     loaded = !song.isCloud();
-                    message.setText(song.isCloud() ? "云端歌词暂不可用，可选择本地歌词"
-                            : source == null ? "可选择 LRC 或 TXT 歌词" : "歌词无法读取，请重新选择");
+                    message.setText(song.isCloud() ? Lang.t("云端歌词暂不可用，可选择本地歌词")
+                            : TextUtils.isEmpty(source) ? Lang.t("可选择 LRC 或 TXT 歌词") : Lang.t("歌词无法读取，请重新选择"));
                     return;
                 }
                 lyrics = result;
                 message.setVisibility(View.GONE);
                 lines.setVisibility(View.VISIBLE);
-                pick.setText("更换歌词");
+                pick.setText(Lang.t("更换歌词"));
                 rows.notifyDataSetChanged();
                 lines.setSelection(0);
                 lines.post(this::tick);

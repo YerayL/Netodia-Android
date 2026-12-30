@@ -5,5 +5,8 @@
 *.iml
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.dpapi
+.env
 local.properties
-

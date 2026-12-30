@@ -35,24 +35,44 @@ final class CloudCatalog {
 
     private CloudCatalog() {}
 
+    static final int SONG=0, PLAYLIST=1, ALBUM=2, ARTIST=3;
+
     static final class Item {
         final long id;
         final String title, subtitle, cover;
+        final int kind;
         final boolean playlist;
         final Track song;
 
         Item(long id, String title, String subtitle, String cover, boolean playlist) {
-            this(id,title,subtitle,cover,playlist,subtitle,"",0);
+            this(id,title,subtitle,cover,playlist?PLAYLIST:SONG,subtitle,"",0,-1);
         }
 
-        Item(long id, String title, String subtitle, String cover, boolean playlist, String artist, String album,long duration) {
+        Item(long id, String title, String subtitle, String cover, int kind) {
+            this(id,title,subtitle,cover,kind,subtitle,"",0,-1);
+        }
+
+        /** View-only metadata such as rank or date must never replace the real song title. */
+        Item(Item source, String prefix) {
+            id=source.id;
+            title=source.title;
+            subtitle=join(prefix,source.subtitle);
+            cover=source.cover;
+            kind=source.kind;
+            playlist=source.playlist;
+            song=source.song;
+        }
+
+        private Item(long id, String title, String subtitle, String cover, int kind,
+                     String artist, String album,long duration,long albumId) {
             this.id = id;
             this.title = title;
             this.subtitle = subtitle;
             this.cover = normalizeCover(cover);
-            this.playlist = playlist;
+            this.kind = kind;
+            this.playlist = kind != SONG;
             this.song = playlist ? null : new Track(Track.CLOUD+id,title,artist.isEmpty()?"未知歌手":artist,
-                    album,duration,-1,this.cover);
+                    album,duration,albumId,this.cover);
         }
     }
 
@@ -66,27 +86,31 @@ final class CloudCatalog {
 
     static List<Item> search(String query) throws IOException {
         if (query == null || query.trim().isEmpty()) return Collections.emptyList();
-        if (query.trim().length() > 160) throw new IOException("请缩短搜索词");
+        if (query.trim().length() > 160) throw new IOException(Lang.t("请缩短搜索词"));
         JSONObject response = request("cloudsearch/pc?type=1&limit=30&offset=0&s="
                 + URLEncoder.encode(query.trim(), "UTF-8"));
         JSONObject result = response.optJSONObject("result");
-        if (result == null) throw new IOException("未能读取搜索结果");
+        if (result == null) throw new IOException(Lang.t("未能读取搜索结果"));
         if (result.optInt("songCount", -1) == 0) return Collections.emptyList();
         return parse(result.optJSONArray("songs"), false);
     }
 
     static List<Item> playlist(long id) throws IOException {
-        if (id <= 0) throw new IOException("无效的歌单编号");
+        if (id <= 0) throw new IOException(Lang.t("无效的歌单编号"));
         JSONObject result = request("v6/playlist/detail?id=" + id + "&n=" + PLAYLIST_LIMIT + "&s=0")
                 .optJSONObject("playlist");
-        if (result == null || result.optLong("id") != id) throw new IOException("无法访问此歌单");
+        if (result == null || result.optLong("id") != id) throw new IOException(Lang.t("无法访问此歌单"));
         return parse(result.optJSONArray("tracks"), false);
     }
 
     static List<Item> parse(JSONArray data, boolean playlists) throws IOException {
-        if (data == null) throw new IOException("云音乐数据格式有变，请稍后重试");
+        return parse(data, playlists, PLAYLIST_LIMIT);
+    }
+
+    static List<Item> parse(JSONArray data, boolean playlists, int limit) throws IOException {
+        if (data == null) throw new IOException(Lang.t("云音乐数据格式有变，请稍后重试"));
         ArrayList<Item> items = new ArrayList<>();
-        for (int i = 0; i < data.length() && items.size() < PLAYLIST_LIMIT; i++) {
+        for (int i = 0; i < data.length() && items.size() < limit; i++) {
             JSONObject row = data.optJSONObject(i);
             long id = row == null ? 0 : row.optLong("id");
             String title = text(row, "name");
@@ -95,7 +119,7 @@ final class CloudCatalog {
             if (playlists) {
                 int count = row.optInt("trackCount", -1);
                 String status = text(row, "updateFrequency");
-                String caption = count < 0 ? "" : count + " 首";
+                String caption = count < 0 ? "" : count + Lang.t(" 首");
                 String cover = text(row, "coverImgUrl");
                 if (cover.isEmpty()) cover = text(row, "picUrl");
                 items.add(new Item(id, title, join(caption, status), cover, true));
@@ -113,11 +137,12 @@ final class CloudCatalog {
                 JSONObject album = row.optJSONObject("al");
                 if (album == null) album = row.optJSONObject("album");
                 String caption = join(names.toString(), text(album, "name"));
-                items.add(new Item(id, title, caption, text(album, "picUrl"), false, names.toString(),
-                        text(album,"name"),row.optLong("dt",row.optLong("duration",0))));
+                items.add(new Item(id, title, caption, text(album, "picUrl"), SONG, names.toString(),
+                        text(album,"name"),row.optLong("dt",row.optLong("duration",0)),
+                        album==null?-1:album.optLong("id",-1)));
             }
         }
-        if (data.length() > 0 && items.isEmpty()) throw new IOException("无法读取云音乐列表");
+        if (data.length() > 0 && items.isEmpty()) throw new IOException(Lang.t("无法读取云音乐列表"));
         return items;
     }
 
@@ -139,7 +164,7 @@ final class CloudCatalog {
     /** Returns a validated image connection. The caller must disconnect it after decoding. */
     static HttpURLConnection openCover(String cover) throws IOException {
         String url = normalizeCover(cover);
-        if (url.isEmpty()) throw new IOException("没有可用封面");
+        if (url.isEmpty()) throw new IOException(Lang.t("没有可用封面"));
         return open(url, true);
     }
 
@@ -153,17 +178,17 @@ final class CloudCatalog {
                 int n;
                 while ((n = input.read(buffer)) != -1) {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                    if (bytes.size() + n > MAX_BYTES) throw new IOException("此列表过大，请在网易云音乐中打开");
+                    if (bytes.size() + n > MAX_BYTES) throw new IOException(Lang.t("此列表过大，请在网易云音乐中打开"));
                     bytes.write(buffer, 0, n);
                 }
             } finally {
                 input.close();
             }
             JSONObject body = new JSONObject(bytes.toString("UTF-8"));
-            if (body.optInt("code") != 200) throw new IOException("云音乐暂时无法提供此内容");
+            if (body.optInt("code") != 200) throw new IOException(Lang.t("云音乐暂时无法提供此内容"));
             return body;
         } catch (JSONException e) {
-            throw new IOException("无法读取云音乐数据", e);
+            throw new IOException(Lang.t("无法读取云音乐数据"), e);
         } finally {
             connection.disconnect();
         }
@@ -184,10 +209,10 @@ final class CloudCatalog {
         }
         boolean ok = false;
         try {
-            if (connection.getResponseCode() != 200) throw new IOException("云音乐服务暂时不可用");
-            if (connection.getContentLength() > MAX_BYTES) throw new IOException("返回内容过大");
+            if (connection.getResponseCode() != 200) throw new IOException(Lang.t("云音乐服务暂时不可用"));
+            if (connection.getContentLength() > MAX_BYTES) throw new IOException(Lang.t("返回内容过大"));
             String type = connection.getContentType();
-            if (image && (type == null || !type.startsWith("image/"))) throw new IOException("封面格式不支持");
+            if (image && (type == null || !type.startsWith("image/"))) throw new IOException(Lang.t("封面格式不支持"));
             ok = true;
             return connection;
         } finally {
@@ -213,7 +238,7 @@ final class CloudCatalog {
                 }
             }
             socket.close();
-            throw new IOException("此设备不支持 TLS 1.2");
+            throw new IOException(Lang.t("此设备不支持 TLS 1.2"));
         }
 
         @Override public String[] getDefaultCipherSuites() { return base.getDefaultCipherSuites(); }

@@ -38,7 +38,8 @@ import javax.net.ssl.SSLException;
 
 /**
  * In-memory login for one account, ported from netodia-net/src/netease/{client,crypto}.rs.
- * Only the two fixed NetEase hosts below receive cookies. Network calls belong on a worker.
+ * Only fixed NetEase hosts receive cookies, including the separately opt-in listening endpoint.
+ * Network calls belong on a worker.
  */
 final class CloudSession {
     private static final String SITE = "https://music.163.com/";
@@ -69,7 +70,7 @@ final class CloudSession {
                     new java.io.FileInputStream("/dev/urandom"));
             try { source.readFully(out); } finally { source.close(); }
         } catch (IOException ex) {
-            throw new IllegalStateException("无法获取安全随机数");
+            throw new IllegalStateException(Lang.t("无法获取安全随机数"));
         }
     }
 
@@ -81,13 +82,13 @@ final class CloudSession {
     private long generation;
 
     static final class AuthException extends IOException {
-        AuthException() { super("登录已失效，请重新扫码"); }
+        AuthException() { super(Lang.t("登录已失效，请重新扫码")); }
     }
 
     /** Only locally defined messages are safe to present to the user. */
     static final class LoginException extends IOException {
         private LoginException(String message) { super(message); }
-        private LoginException() { this("登录未获确认，请在网易云音乐完成验证或改用扫码登录"); }
+        private LoginException() { this(Lang.t("登录未获确认，请在网易云音乐完成验证或改用扫码登录")); }
     }
 
     static final class Profile {
@@ -96,7 +97,7 @@ final class CloudSession {
 
         private Profile(JSONObject value) {
             userId = value.optLong("userId");
-            nickname = value.isNull("nickname") ? "网易云用户" : value.optString("nickname");
+            nickname = value.isNull("nickname") ? Lang.t("网易云用户") : value.optString("nickname");
             avatar = CloudCatalog.normalizeCover(value.optString("avatarUrl"));
         }
     }
@@ -116,6 +117,40 @@ final class CloudSession {
     void revoke() throws IOException {
         request("/api/logout", new JSONObject());
     }
+
+    /** The listening endpoint receives a distinct allowlist, never the full cookie jar. */
+    void reportListening(android.content.Context app, Track track, long heard, boolean completed,
+                         boolean started, long observedAt) throws IOException {
+        Map<String,String> fields = new TreeMap<>();
+        final long current;
+        synchronized (this) {
+            current = authenticatedGeneration();
+            for (String name : new String[]{"MUSIC_U","JSESSIONID-WYYY","NMTID","__csrf","clientSign"})
+                fields.put(name,cookies.containsKey(name)?cookies.get(name):"");
+            fields.put("deviceId",deviceId);
+            fields.put("WNMCID",clientId);
+        }
+        fields.put("appver","3.1.35.205293");
+        fields.put("os","pc");
+        fields.put("osver",OS);
+        fields.put("channel","netease");
+        fields.put("mode","Netodia");
+        fields.put("WEVNSM","1.0.0");
+        fields.put("_iuqxldmzr_","33");
+        fields.put("_ntes_nnid",",");
+        fields.put("_ntes_nuid","");
+        fields.put("ntes_kaola_ad","1");
+        try {
+            CloudListen.send(fields,track,heard,completed,started,observedAt,()->{
+                synchronized(CloudSession.this) { checkGeneration(current); }
+                CloudMusic.ensure(this);
+                if(!app.getSharedPreferences("ui",0).getBoolean("reportListening",false))
+                    throw new InterruptedIOException();
+            });
+        } finally { fields.clear(); }
+    }
+
+    static void fillRandom(byte[] bytes) { randomBytes(bytes); }
 
     /** Secret. Never log it or write it to unencrypted storage. Excludes pending QR keys. */
     synchronized String exportSession() {
@@ -159,25 +194,25 @@ final class CloudSession {
         JSONObject fields = new JSONObject();
         try {
             synchronized (this) {
-                if (isSignedIn()) throw new LoginException("请先退出当前账号");
+                if (isSignedIn()) throw new LoginException(Lang.t("请先退出当前账号"));
                 logout();
                 attempt = generation;
             }
             String name = account == null ? "" : account.trim();
-            if (password == null || password.length == 0) throw new LoginException("请输入密码");
+            if (password == null || password.length == 0) throw new LoginException(Lang.t("请输入密码"));
             if (email) {
-                if (!name.matches("[^\\s@]+@[^\\s@]+")) throw new LoginException("请输入完整邮箱地址");
+                if (!name.matches("[^\\s@]+@[^\\s@]+")) throw new LoginException(Lang.t("请输入完整邮箱地址"));
                 fields.put("type", "0").put("username", name).put("rememberLogin", "true");
             } else {
                 String region = countryCode == null ? "" : countryCode.trim().replaceFirst("^\\+", "");
                 if (!region.matches("[0-9]+") || !name.matches("[0-9]+")) {
-                    throw new LoginException("请分别填写国家或地区代码和手机号");
+                    throw new LoginException(Lang.t("请分别填写国家或地区代码和手机号"));
                 }
                 fields.put("type", "1").put("phone", name).put("countrycode", region).put("remember", "true");
             }
             fields.put("https", "true").put("password", loginDigest(password));
         } catch (JSONException | GeneralSecurityException invalid) {
-            throw new LoginException("无法创建登录请求，请改用扫码登录");
+            throw new LoginException(Lang.t("无法创建登录请求，请改用扫码登录"));
         } finally {
             if (password != null) Arrays.fill(password, '\0');
         }
@@ -202,10 +237,10 @@ final class CloudSession {
         } catch (AuthException denied) {
             throw new LoginException();
         } catch (SSLException failure) {
-            throw new SSLException("安全连接失败，请检查系统日期和证书");
+            throw new SSLException(Lang.t("安全连接失败，请检查系统日期和证书"));
         } catch (IOException failure) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            throw new IOException("未能完成登录，请检查网络或改用扫码登录");
+            throw new IOException(Lang.t("未能完成登录，请检查网络或改用扫码登录"));
         } finally {
             synchronized (this) {
                 if (!confirmed && attempt == generation) logout();
@@ -219,7 +254,7 @@ final class CloudSession {
         byte[] digest = null;
         try {
             if (!UTF8.newEncoder().encode(CharBuffer.wrap(password), encoded, true).isUnderflow()) {
-                throw new LoginException("无法读取密码，请重新输入");
+                throw new LoginException(Lang.t("无法读取密码，请重新输入"));
             }
             MessageDigest md = MessageDigest.getInstance("MD5");
             md.update(encoded.array(), 0, encoded.position());
@@ -234,7 +269,7 @@ final class CloudSession {
     String qrKey() throws IOException {
         final long attempt;
         synchronized (this) {
-            if (isSignedIn()) throw new IOException("请先退出当前账号");
+            if (isSignedIn()) throw new IOException(Lang.t("请先退出当前账号"));
             logout();
             attempt = generation;
         }
@@ -242,11 +277,11 @@ final class CloudSession {
         try {
             payload.put("type", 3);
         } catch (JSONException invalid) {
-            throw new IOException("无法创建扫码请求");
+            throw new IOException(Lang.t("无法创建扫码请求"));
         }
         JSONObject response = send(QR_KEY, payload, attempt, true);
         String key = response.optString("unikey");
-        if (!key.matches("[A-Za-z0-9_.~-]{8,512}")) throw new IOException("无法获取二维码，请重试");
+        if (!key.matches("[A-Za-z0-9_.~-]{8,512}")) throw new IOException(Lang.t("无法获取二维码，请重试"));
         synchronized (this) {
             checkGeneration(attempt);
             pendingKey = key;
@@ -271,7 +306,7 @@ final class CloudSession {
         try {
             payload.put("type", 3).put("key", key);
         } catch (JSONException invalid) {
-            throw new IOException("无法确认扫码请求");
+            throw new IOException(Lang.t("无法确认扫码请求"));
         }
         return send(QR_CHECK, payload, attempt, true).optInt("code");
     }
@@ -286,7 +321,7 @@ final class CloudSession {
     JSONObject request(String path, JSONObject payload) throws IOException {
         if (path == null || path.length() > 200 || !path.matches("/api/[a-zA-Z0-9_/-]+")
                 || path.contains("//") || path.startsWith("/api/login/") || path.startsWith(EMAIL_LOGIN)) {
-            throw new IOException("无效的请求路径");
+            throw new IOException(Lang.t("无效的请求路径"));
         }
         return send(path, payload, authenticatedGeneration(), false);
     }
@@ -294,7 +329,7 @@ final class CloudSession {
     /** Only these authenticated catalog endpoints use the same EAPI transport as the QR flow. */
     JSONObject eapi(String path, JSONObject payload) throws IOException {
         if (!"/api/v6/playlist/detail".equals(path) && !"/api/cloudsearch/pc".equals(path)
-                && !"/api/song/lyric".equals(path)) throw new IOException("无效的请求路径");
+                && !"/api/song/lyric".equals(path)) throw new IOException(Lang.t("无效的请求路径"));
         return send(path, payload, authenticatedGeneration(), true);
     }
 
@@ -346,20 +381,20 @@ final class CloudSession {
             int status = connection.getResponseCode();
             if (login && status >= 400 && status < 500) throw new LoginException();
             if (status == 401) throw new AuthException();
-            if (status != 200) throw new IOException("云音乐服务暂时不可用（HTTP " + status + "）");
-            if (connection.getContentLength() > RESPONSE_LIMIT) throw new IOException("云音乐数据过大");
+            if (status != 200) throw new IOException(Lang.t("云音乐服务暂时不可用（HTTP ") + status + Lang.t("）"));
+            if (connection.getContentLength() > RESPONSE_LIMIT) throw new IOException(Lang.t("云音乐数据过大"));
             JSONObject result = decode(read(connection.getInputStream()), useEapi);
             int code = result.optInt("code", -1);
             boolean poll = QR_CHECK.equals(path);
             synchronized (this) {
                 checkGeneration(current);
                 if (login && code != 200) {
-                    if (code == 502) throw new LoginException("请检查账号和密码，或改用扫码登录");
+                    if (code == 502) throw new LoginException(Lang.t("请检查账号和密码，或改用扫码登录"));
                     throw new LoginException();
                 }
                 if (code == 301 || code == 401) throw new AuthException();
                 if (poll ? code < 800 || code > 803 : code != 200) {
-                    throw new IOException("云音乐服务未接受请求（" + code + "）");
+                    throw new IOException(Lang.t("云音乐服务未接受请求（") + code + Lang.t("）"));
                 }
                 if (code == 800) {
                     logout();
@@ -375,7 +410,7 @@ final class CloudSession {
             return result;
         } catch (JSONException | GeneralSecurityException invalid) {
             // JSON errors may include response bodies, so do not propagate their text or cause.
-            throw new IOException("无法处理云音乐登录数据");
+            throw new IOException(Lang.t("无法处理云音乐登录数据"));
         } finally {
             connection.disconnect();
         }
@@ -455,7 +490,7 @@ final class CloudSession {
             int count;
             while ((count = input.read(buffer)) != -1) {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-                if (data.size() + count > RESPONSE_LIMIT) throw new IOException("云音乐数据过大");
+                if (data.size() + count > RESPONSE_LIMIT) throw new IOException(Lang.t("云音乐数据过大"));
                 data.write(buffer, 0, count);
             }
             return data.toByteArray();

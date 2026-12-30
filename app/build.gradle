@@ -15,8 +15,8 @@ android {
         applicationId 'io.github.netodia'
         minSdk 16
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 3
+        versionName '0.2.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
@@ -29,8 +29,7 @@ android {
     }
     lint {
         abortOnError true
-        // All UI strings are Chinese in this first edition.
+        // UI strings use Lang and English with dynamic language switching.
         disable 'SetTextI18n', 'HardcodedText'
     }
 }
-

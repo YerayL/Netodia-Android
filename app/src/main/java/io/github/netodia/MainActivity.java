@@ -33,12 +33,19 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     LibraryStore store;
     private SharedPreferences prefs;
     private final List<Track> scanned=new ArrayList<>();
-    private final ArrayList<Track> local=new ArrayList<>();
+    final ArrayList<Track> local=new ArrayList<>();
     private int tab, sorting, cloudMode, requestId;
     private String bucket="", filter="", cloudQuery="", cloudTitle="", lyricTarget="";
     private long playlistId;
     private List<CloudCatalog.Item> cloudData;
-    private boolean bound, busy, destroyed, pendingNow, cloudLoading;
+    private boolean bound, busy, pendingNow, cloudLoading;
+    boolean destroyed;
+    LibraryTools tools;
+    PlaylistTools lists;
+    CloudPanel cloud;
+    PreferencesPanel settings;
+    private int grouping;
+    private String group;
     private String cloudError;
     private LinearLayout root, base, bar, mini, tabs;
     private ListView rows;
@@ -68,11 +75,20 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     };
 
     @Override protected void onCreate(Bundle b){
+        Art.configure(this);
         super.onCreate(b);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         prefs=getSharedPreferences("ui",MODE_PRIVATE);sorting=prefs.getInt("sort",0);
         covers=new CoverLoader(this);store=LibraryStore.get(this);
+        settings=new PreferencesPanel(this,prefs);
+        cloud=new CloudPanel(this);lists=new PlaylistTools(this);
+        tools=new LibraryTools(this,()->{
+            covers.trim();merge();miniUri=null;
+            if(now!=null)now.invalidateLyrics();
+            onPlayerChanged();showPreservingScroll();
+        },()->{if(!busy&&hasRead()&&prefs.getBoolean("scanned",false))scan(false);});
         if(b!=null){
+            tools.restore(b);lists.restore(b);group=b.getString("group");grouping=b.getInt("grouping");
             page=b.getInt("page");listReturnPage=b.getInt("returnPage");tab=b.getInt("tab"); bucket=b.getString("bucket","");filter=b.getString("filter","");
             cloudQuery=b.getString("cloudQuery","");cloudTitle=b.getString("title","");
             cloudMode=b.getInt("cloudMode");playlistId=b.getLong("id");
@@ -85,7 +101,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         rows=put(base,list(),FILL,0,1);
         mini=put(base,box(false),FILL,height()<500?52:64);buildMini();
         View line=put(base,new View(this),FILL,1);line.setBackgroundColor(SOFT);
-        tabs=put(base,box(false),FILL,height()<500?54:62);tabs.setBackgroundColor(0xff1e1e2e);
+        tabs=put(base,box(false),FILL,height()<500?54:62);tabs.setBackgroundColor(PANEL);
         setContentView(root);
         CloudMusic.initialize(this);
         bound=bindService(new Intent(this,PlayerService.class),connection,BIND_AUTO_CREATE);
@@ -95,7 +111,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         if(tab==CLOUD)loadCloud();
     }
     @Override protected void onSaveInstanceState(Bundle b) {
-        super.onSaveInstanceState(b);
+        super.onSaveInstanceState(b);tools.save(b);lists.save(b);b.putString("group",group);b.putInt("grouping",grouping);
         b.putInt("page",page);b.putInt("returnPage",listReturnPage);b.putInt("tab",tab);b.putString("bucket",bucket);b.putString("filter",filter);
         b.putInt("cloudMode",cloudMode);b.putString("cloudQuery",cloudQuery);b.putLong("id",playlistId);
         b.putString("title",cloudTitle);b.putString("lyricTarget",lyricTarget);
@@ -103,10 +119,10 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         b.putInt("scroll",rows.getFirstVisiblePosition());
         b.putInt("top",rows.getChildCount()>0?rows.getChildAt(0).getTop():0);
     }
-    @Override protected void onStart(){super.onStart();handler.post(tick);}
-    @Override protected void onStop(){handler.removeCallbacks(tick);super.onStop();}
+    @Override protected void onStart(){super.onStart();tools.onStart();handler.post(tick);}
+    @Override protected void onStop(){handler.removeCallbacks(tick);tools.onStop();super.onStop();}
     @Override protected void onDestroy(){
-        destroyed=true;requestId++;if(qrDialog!=null)qrDialog.close();
+        destroyed=true;tools.close();cloud.close();requestId++;if(qrDialog!=null)qrDialog.close();
         if(passwordPrompt!=null)passwordPrompt.close();
         handler.removeCallbacksAndMessages(null);
         if(queueDialog!=null)queueDialog.dismiss();
@@ -123,18 +139,19 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         if(tab==CLOUD && !cloudQuery.isEmpty()){cloudQuery="";page=0;loadCloud();return;}
         if(!filter.isEmpty()){filter="";show();return;}
         if(!bucket.isEmpty()){bucket="";show();return;}
+        if(group!=null){group=null;show();return;}
         if(tab!=LOCAL){switchTab(LOCAL);return;}
         super.onBackPressed();
     }
 
     private void switchTab(int index){
-        bucket="";filter="";tab=index;
+        group=null;bucket="";filter="";tab=index;
         if(tab==CLOUD && cloudData==null && !cloudLoading)loadCloud();
         else show();
     }
     private void navigation(){
         tabs.removeAllViews();
-        String[] names={"音乐库","发现","歌单"}, symbols={"lib","cloud","lists"};
+        String[] names={Lang.t("音乐库"),Lang.t("发现"),Lang.t("歌单")}, symbols={"lib","cloud","lists"};
         for(int i=0;i<names.length;i++){
             final int at=i;
             LinearLayout t=put(tabs,box(true),0,FILL,1);t.setGravity(Gravity.CENTER);
@@ -146,60 +163,87 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     }
     private void header(){
         bar.removeAllViews();
-        boolean sub=!bucket.isEmpty()||!filter.isEmpty()||tab==CLOUD&&(!cloudQuery.isEmpty()||playlistId!=0);
+        boolean sub=group!=null||!bucket.isEmpty()||!filter.isEmpty()||tab==CLOUD&&(!cloudQuery.isEmpty()||playlistId!=0);
         String title;
         if(sub){
-            put(bar,icon("back",23,INK,"返回",v->back()),48,48);
-            title=tab==CLOUD?(playlistId==0?"搜索 · "+cloudQuery:cloudTitle):
-                    (!filter.isEmpty()?"搜索 · "+filter:bucketTitle(bucket));
+            put(bar,icon("back",23,INK,Lang.t("返回"),v->back()),48,48);
+            title=tab==CLOUD?(playlistId==0?Lang.t("搜索 · ")+cloudQuery:cloudTitle):
+                    (!filter.isEmpty()?Lang.t("搜索 · ")+filter:group!=null&&bucket.isEmpty()?Lang.metadata(group):bucketTitle(bucket));
         }else{
             gap(bar,6);
             ImageView logo=put(bar,new ImageView(this),32,32);logo.setImageResource(R.drawable.netodia);
-            gap(bar,8);title=tab==LOCAL?"Netodia":tab==CLOUD?"云音乐":"我的歌单";
+            gap(bar,8);title=tab==LOCAL?"Netodia":tab==CLOUD?Lang.t("云音乐"):Lang.t("我的歌单");
         }
         put(bar,text(title,sub?19:22,INK,true),0,FILL,1);
         if(tab==COLLECTION && bucket.isEmpty()){
-            put(bar,icon("add",24,INK,"新建歌单",v->makeList(null)),48,48);
+            put(bar,icon("add",24,INK,Lang.t("新建歌单"),v->newListMenu()),48,48);
         }else{
-            put(bar,icon("search",22,INK,"搜索",v->search()),48,48);
+            put(bar,icon("search",22,INK,Lang.t("搜索"),v->search()),48,48);
         }
         if(!bucket.isEmpty() && !bucket.startsWith(":")) {
-            put(bar,icon("more",22,INK,"歌单操作",v->listOptions(bucket)),48,48);
+            put(bar,icon("more",22,INK,Lang.t("歌单操作"),v->listOptions(bucket)),48,48);
         } else if(tab==CLOUD && playlistId!=0) {
-            put(bar,icon("open",21,INK,"前往网易云",v->openCloud("playlist",playlistId)),48,48);
+            put(bar,icon("open",21,INK,Lang.t("前往网易云"),v->openCloud("playlist",playlistId)),48,48);
         } else {
-            put(bar,icon("more",22,INK,"更多操作",v->options()),48,48);
+            put(bar,icon("more",22,INK,Lang.t("更多操作"),v->options()),48,48);
         }
     }
     private void search(){
         if(tab==CLOUD){
-            prompt("搜索网易云音乐","输入歌名或歌手",cloudQuery,"搜索",q->{cloudQuery=q;playlistId=0;page=0;loadCloud();});
+            prompt(Lang.t("搜索网易云音乐"),Lang.t("输入歌名或歌手"),cloudQuery,Lang.t("搜索"),q->{cloudQuery=q;playlistId=0;page=0;loadCloud();});
         }else{
-            prompt("搜索本地音乐","输入歌名、歌手或专辑",filter,"搜索",q->{filter=q;show();});
+            prompt(Lang.t("搜索本地音乐"),Lang.t("输入歌名、歌手或专辑"),filter,Lang.t("搜索"),q->{filter=q;show();});
         }
     }
     private String bucketTitle(String name){
-        return FAVORITES.equals(name)?"我喜欢":HISTORY.equals(name)?"最近播放":name;
+        return FAVORITES.equals(name)?Lang.t("我喜欢"):HISTORY.equals(name)?Lang.t("最近播放"):name;
+    }
+    void newListMenu(){
+        choose(Lang.t("新建歌单"),new String[]{Lang.t("普通歌单"),Lang.t("智能歌单"),Lang.t("导入 M3U / M3U8")},i->{if(i==0)makeList(null);else if(i==1)lists.smart(null);else lists.read();});
     }
     private void options(){
         if(tab==CLOUD){
-            choose("云音乐",new String[]{CloudMusic.signed()?"网易云账号":"扫码登录","播放音质","刷新","打开公开歌单","关于 Netodia"},i->{
-                if(i==0)account();else if(i==1)quality();else if(i==2)loadCloud();else if(i==3)importCloudId();else about();
+            choose(Lang.t("云音乐"),new String[]{CloudMusic.signed()?Lang.t("网易云账号"):Lang.t("扫码登录"),Lang.t("播放音质"),Lang.t("刷新"),Lang.t("打开公开歌单"),Lang.t("设置")},i->{
+                if(i==0)account();else if(i==1)quality();else if(i==2)loadCloud();else if(i==3)importCloudId();else settings.show();
             });
             return;
         }
-        choose("Netodia",new String[]{"扫描本地音乐","选择音频文件","新建歌单","关于 Netodia"},i->{
-            if(i==0)requestScan();else if(i==1)pick(false);else if(i==2)makeList(null);else about();
+        choose("Netodia",new String[]{Lang.t("设置"),Lang.t("音频与播放"),Lang.t("扫描本地音乐"),Lang.t("选择音频文件"),Lang.t("管理音乐文件夹"),Lang.t("批量编辑标签"),Lang.t("新建或导入歌单"),Lang.t("关于 Netodia")},i->{
+            switch(i){
+                case 0:settings.show();break;
+                case 1:AudioSettings.show(this);break;
+                case 2:requestScan();break;
+                case 3:pick(false);break;
+                case 4:tools.folders();break;
+                case 5:batch();break;
+                case 6:newListMenu();break;
+                case 7:about();break;
+            }
         });
     }
-    private void about(){
-        new AlertDialog.Builder(this).setTitle("Netodia  ·  Android 0.1.0")
-            .setMessage("第三方音乐播放器   ·   Android 4.1+ \n\n本地曲库、歌单和播放记录保存在本机。云音乐搜索、曲库、歌词、播放和登录请求发送到网易云。播放取决于账号、地区和设备解码能力。密码不会保存在本机。\n\n本项目与网易云音乐无隶属关系。\n基于 HELPMEEADICE/Netodia 与 Melodia。\n© 2026 Kenan Salar 及贡献者\nAGPL-3.0-or-later\n二维码编码由 ZXing 提供 · Apache 2.0")
-            .setNeutralButton("上游项目",(d,i)->openUrl("https://github.com/HELPMEEADICE/Netodia"))
-            .setPositiveButton("知道了",null).show();
+    private void batch(){
+        List<Track> src=new ArrayList<>();
+        for(Track t:adapter.songs.isEmpty()?local:adapter.songs)if(!t.isCloud())src.add(t);
+        if(src.isEmpty()){toast(Lang.t("请先在音乐库添加歌曲"));return;}
+        String[] labels=new String[src.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=src.get(i).title+" · "+src.get(i).artist;
+        boolean[] checked=new boolean[src.size()];
+        new AlertDialog.Builder(this).setTitle(Lang.t("批量编辑标签")).setMultiChoiceItems(labels,checked,(d,i,c)->checked[i]=c)
+            .setNegativeButton(Lang.t("取消"),null).setPositiveButton(Lang.t("编辑"),(d,k)->{
+                ArrayList<Track> picked=new ArrayList<>();
+                for(int i=0;i<checked.length;i++)if(checked[i])picked.add(src.get(i));
+                if(picked.isEmpty())toast(Lang.t("请先选择歌曲"));else tools.edit(picked);
+            }).show();
+    }
+    void about(){
+        new AlertDialog.Builder(this).setTitle("Netodia  ·  Android 0.2.0")
+            .setMessage(Lang.t("第三方音乐播放器   ·   Android 4.1+ \n\n本地曲库、歌单和播放记录保存在本机。云音乐搜索、曲库、歌词、播放和登录请求发送到网易云。播放取决于账号、地区和设备解码能力。密码不会保存在本机。\n\n本项目与网易云音乐无隶属关系。\n基于 HELPMEEADICE/Netodia 与 Melodia。\n© 2026 Kenan Salar 及贡献者\nAGPL-3.0-or-later\n二维码编码由 ZXing 提供 · Apache 2.0"))
+            .setNegativeButton(Lang.t("安卓源码"),(d,i)->openUrl(PreferencesPanel.REPO))
+            .setNeutralButton(Lang.t("上游项目"),(d,i)->openUrl("https://github.com/HELPMEEADICE/Netodia"))
+            .setPositiveButton(Lang.t("知道了"),null).show();
     }
 
-    private void showPreservingScroll(){
+    void showPreservingScroll(){
         restoreIndex=rows.getFirstVisiblePosition();restoreTop=rows.getChildCount()==0?0:rows.getChildAt(0).getTop();show();
     }
     private void show(){
@@ -232,51 +276,74 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     }
     private View lastHead;
     private void libraryPage(LinearLayout head){
-        List<Track> source=bucket.isEmpty()?local:store.tracks(bucket);
-        boolean home=bucket.isEmpty()&&filter.isEmpty();
+        List<Track> source=bucket.isEmpty()?local:lists.songs(bucket);
+        boolean home=group==null&&bucket.isEmpty()&&filter.isEmpty();
         if(home){
             boolean empty=source.isEmpty();
             boolean compact=height()<500;
             LinearLayout hero=put(head,box(true),FILL,compact?88:width()<340?130:148);
             hero.setGravity(Gravity.CENTER_VERTICAL);pad(hero,width()<340?14:20,0);
             hero.setBackground(new Sleeve(true,dp(20),0));
-            put(hero,text("本地音乐",compact?18:24,INK,true),AUTO,AUTO);gap(hero,3);
-            String info=busy?"正在读取曲库…":empty?"从设备添加歌曲":source.size()+" 首歌曲";
+            put(hero,text(Lang.t("本地音乐"),compact?18:24,0xfff7f3ff,true),AUTO,AUTO);gap(hero,3);
+            String info=busy?Lang.t("正在读取曲库…"):empty?Lang.t("从设备添加歌曲"):source.size()+Lang.t(" 首歌曲");
             if(!compact){
                 put(hero,text(info,13,0xffe1d9f6,false),AUTO,AUTO);gap(hero,12);
             }
-            TextView main=put(hero,button(empty?"扫描音乐":"播放全部",ACCENT,BG,v->{
+            TextView main=put(hero,button(empty?Lang.t("扫描音乐"):Lang.t("播放全部"),ACCENT,BG,v->{
                 if(empty)requestScan();else play(0);
             }),AUTO,compact?36:40);
             symbol(main,empty?"search":"play",BG,17);
             gap(head,compact?8:14);
             shortcuts(head);
             gap(head,compact?2:10);
+            if(!empty)groups(head);
         }
         String term=filter.toLowerCase(Locale.ROOT);
-        for(Track t:source)if(term.isEmpty() || (t.title+"\n"+t.artist+"\n"+t.album).toLowerCase(Locale.ROOT).contains(term))
+        for(Track t:source)if((group==null||!bucket.isEmpty()||group.equals(groupKey(t,grouping)))&&(term.isEmpty() || (t.title+"\n"+Mix.searchable(t.artist)+"\n"+Mix.searchable(t.album)).toLowerCase(Locale.ROOT).contains(term)))
             adapter.songs.add(t);
         LinearLayout strip=put(head,box(false),FILL,height()<500?42:50);
-        put(strip,text(!filter.isEmpty()?"搜索结果":home?"全部歌曲":"歌曲",17,INK,true),AUTO,FILL);
+        put(strip,text(!filter.isEmpty()?Lang.t("搜索结果"):home?Lang.t("全部歌曲"):Lang.t("歌曲"),17,INK,true),AUTO,FILL);
         gap(strip,8);put(strip,text(""+adapter.songs.size(),14,HINT,false),0,FILL,1);
         if(!adapter.songs.isEmpty()){
-            if(!home)put(strip,icon("play",21,ACCENT,"播放全部",v->play(0)),48,48);
-            if(bucket.isEmpty())put(strip,icon("sort",22,SUB,"排序",v->sortMenu()),48,48);
-            if(home)put(strip,icon("add",22,SUB,"添加音乐",v->options()),48,48);
-            if(!bucket.isEmpty() && !bucket.startsWith(":"))put(strip,icon("add",22,SUB,"添加歌曲",v->addToList(bucket)),48,48);
+            if(!home)put(strip,icon("play",21,ACCENT,Lang.t("播放全部"),v->play(0)),48,48);
+            if(bucket.isEmpty())put(strip,icon("sort",22,SUB,Lang.t("排序"),v->sortMenu()),48,48);
+            if(home)put(strip,icon("add",22,SUB,Lang.t("添加音乐"),v->options()),48,48);
+            if(!bucket.isEmpty() && !bucket.startsWith(":")&&store.rule(bucket)==null)put(strip,icon("add",22,SUB,Lang.t("添加歌曲"),v->addToList(bucket)),48,48);
         }else if(!filter.isEmpty()){
-            empty(head,"没找到相关歌曲","试试其他歌名、歌手或专辑","重新搜索",v->search());
+            empty(head,Lang.t("没找到相关歌曲"),Lang.t("试试其他歌名、歌手或专辑"),Lang.t("重新搜索"),v->search());
         }else if(home){
-            empty(head,busy?"正在扫描…":"还没有歌曲","也可以单独添加设备中的音频文件","选择文件",v->pick(false));
+            empty(head,busy?Lang.t("正在扫描…"):Lang.t("还没有歌曲"),Lang.t("也可以单独添加设备中的音频文件"),Lang.t("选择文件"),v->pick(false));
         }else if(bucket.startsWith(":")){
-            empty(head,FAVORITES.equals(bucket)?"还没有喜欢的歌曲":"还没有播放记录",
-                    FAVORITES.equals(bucket)?"在播放页点爱心收藏歌曲":"播放过的本地歌曲会显示在这里","去音乐库",v->switchTab(LOCAL));
-        }else empty(head,"这张歌单还是空的","从音乐库中挑选喜欢的歌曲","添加歌曲",v->addToList(bucket));
+            empty(head,FAVORITES.equals(bucket)?Lang.t("还没有喜欢的歌曲"):Lang.t("还没有播放记录"),
+                    FAVORITES.equals(bucket)?Lang.t("在播放页点爱心收藏歌曲"):Lang.t("播放过的本地歌曲会显示在这里"),Lang.t("去音乐库"),v->switchTab(LOCAL));
+        }else if(group!=null&&bucket.isEmpty())empty(head,Lang.t("暂时没有内容"),"",Lang.t("返回"),v->back());
+        else if(store.rule(bucket)!=null)empty(head,Lang.t("没有匹配的歌曲"),"",Lang.t("编辑筛选条件"),v->lists.smart(bucket));
+        else empty(head,Lang.t("这张歌单还是空的"),Lang.t("从音乐库中挑选喜欢的歌曲"),Lang.t("添加歌曲"),v->addToList(bucket));
+    }
+    private String groupKey(Track t,int i){
+        String name=i==0?t.artist:i==1?t.album:i==2?t.genre:t.folder;
+        return name.isEmpty()?Lang.t("未知"):name;
+    }
+    private void groups(LinearLayout head){
+        LinearLayout row=put(head,box(false),FILL,44);
+        String[] labels={Lang.t("歌手"),Lang.t("专辑"),Lang.t("流派"),Lang.t("文件夹")};
+        for(int i=0;i<labels.length;i++){
+            int idx=i;
+            TextView chip=put(row,button(labels[i],0,ACCENT,v->{
+                Map<String,Integer> keys=new TreeMap<>(Collator.getInstance(Locale.CHINA));
+                for(Track t:local){String key=groupKey(t,idx);keys.put(key,keys.containsKey(key)?keys.get(key)+1:1);}
+                ArrayList<String> names=new ArrayList<>(keys.keySet());
+                String[] items=new String[names.size()];
+                for(int n=0;n<items.length;n++)items[n]=Lang.metadata(names.get(n))+"  ·  "+keys.get(names.get(n));
+                choose(labels[idx],items,n->{grouping=idx;group=names.get(n);show();});
+            }),0,FILL,1);
+            pad(chip,0,0);
+        }
     }
     private void shortcuts(LinearLayout head){
         LinearLayout shortcuts=put(head,box(false),FILL,height()<500?42:54);
-        quick(shortcuts,"liked",ROSE,"我喜欢",FAVORITES);gap(shortcuts,10);
-        quick(shortcuts,"history",AQUA,"最近播放",HISTORY);
+        quick(shortcuts,"liked",ROSE,Lang.t("我喜欢"),FAVORITES);gap(shortcuts,10);
+        quick(shortcuts,"history",AQUA,Lang.t("最近播放"),HISTORY);
     }
     private void quick(LinearLayout parent,String icon,int color,String caption,String name){
         LinearLayout v=put(parent,box(false),0,FILL,1);
@@ -293,52 +360,60 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     }
 
     private void listPage(LinearLayout head){
-        shortcuts(head);gap(head,16);
+        shortcuts(head);gap(head,8);
+        LinearLayout actions=put(head,box(false),FILL,44);
+        put(actions,button(Lang.t("智能歌单"),0,ACCENT,v->this.lists.smart(null)),0,FILL,1);
+        put(actions,button(Lang.t("导入歌单"),0,ACCENT,v->this.lists.read()),0,FILL,1);
         Map<String,Integer> lists=store.lists();
         LinearLayout strip=put(head,box(false),FILL,50);
-        put(strip,text("创建的歌单",17,INK,true),0,FILL,1);
-        put(strip,text(lists.size()+" 张",13,HINT,false),AUTO,FILL);
-        if(lists.isEmpty())empty(head,"收藏属于你的声音","将本地歌曲整理到不同的歌单","新建歌单",v->makeList(null));
+        put(strip,text(Lang.t("创建的歌单"),17,INK,true),0,FILL,1);
+        put(strip,text(lists.size()+Lang.t(" 张"),13,HINT,false),AUTO,FILL);
+        if(lists.isEmpty())empty(head,Lang.t("收藏属于你的声音"),Lang.t("将本地歌曲整理到不同的歌单"),Lang.t("新建歌单"),v->makeList(null));
         int index=0;
         for(Map.Entry<String,Integer> e:lists.entrySet()){
             String key=e.getKey();
             LinearLayout line=put(head,box(false),FILL,74);line.setBackground(touch(0,12));
-            ImageView pic=put(line,new ImageView(this),52,52);pic.setBackground(new Sleeve(false,dp(10),index++));
+            ImageView pic=put(line,new Cover(this,dp(10)),52,52);pic.setBackground(new Sleeve(false,dp(10),index++));
+            io.execute(()->{
+                byte[] artwork=store.artwork(key);
+                if(artwork==null)return;
+                android.graphics.Bitmap cover=android.graphics.BitmapFactory.decodeByteArray(artwork,0,artwork.length);
+                handler.post(()->{
+                    if(destroyed||head!=lastHead||cover==null)return;
+                    pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    pic.setImageBitmap(cover);
+                });
+            });
+            String count=store.rule(key)==null?e.getValue()+Lang.t(" 首歌曲"):Lang.t("智能歌单 · ")+this.lists.songs(key).size();
             gap(line,14);LinearLayout meta=put(line,box(true),0,AUTO,1);
-            put(meta,text(key,16,INK,true),FILL,AUTO);gap(meta,3);put(meta,text(e.getValue()+" 首歌曲",13,SUB,false),FILL,AUTO);
-            put(line,icon("more",21,SUB,"歌单选项",v->listOptions(key)),48,48);
+            put(meta,text(key,16,INK,true),FILL,AUTO);gap(meta,3);put(meta,text(count,13,SUB,false),FILL,AUTO);
+            put(line,icon("more",21,SUB,Lang.t("歌单选项"),v->listOptions(key)),48,48);
             line.setOnClickListener(v->{bucket=key;show();});line.setOnLongClickListener(v->{listOptions(key);return true;});
         }
     }
-    private void listOptions(String key){
-        choose(key,new String[]{"添加歌曲","删除歌单"},i->{
-            if(i==0)addToList(key);
-            else confirm("删除歌单？","仅删除「"+key+"」的列表，原始音频会保留。","删除",()->{
-                store.delete(key);bucket="";filter="";show();
-            });
-        });
-    }
+    private void listOptions(String key){lists.menu(key);}
+    void openList(String name){tab=COLLECTION;bucket=name;group=null;filter="";show();}
     private void makeList(Track item){
-        prompt("新建歌单","歌单名称","","创建",name->{
-            if(!store.create(name)){toast("名称已存在或以冒号开头");return;}
-            if(item!=null){store.add(name,item);toast("已添加至「"+name+"」");}
-            else if(now==null){tab=COLLECTION;bucket=name;filter="";}
+        prompt(Lang.t("新建歌单"),Lang.t("歌单名称"),"",Lang.t("创建"),name->{
+            if(!store.create(name)){toast(Lang.t("名称已存在或以冒号开头"));return;}
+            if(item!=null){store.add(name,item);toast(Lang.t("已添加至「")+name+Lang.t("」"));}
+            else if(now==null){group=null;tab=COLLECTION;bucket=name;filter="";}
             show();
         });
     }
-    private void addToList(String key){
-        if(local.isEmpty()){toast("请先在音乐库添加歌曲");switchTab(LOCAL);return;}
+    void addToList(String key){
+        if(local.isEmpty()){toast(Lang.t("请先在音乐库添加歌曲"));switchTab(LOCAL);return;}
         List<Track> snapshot=new ArrayList<>(local);
         String[] labels=new String[snapshot.size()];
         boolean[] selected=new boolean[labels.length];
         Set<String> items=new HashSet<>();
         for(Track t:store.tracks(key))items.add(t.uri);
         for(int i=0;i<labels.length;i++) {
-            Track t=snapshot.get(i);labels[i]=t.title+" · "+t.artist;selected[i]=items.contains(t.uri);
+            Track t=snapshot.get(i);labels[i]=t.title+" · "+Lang.artist(t.artist);selected[i]=items.contains(t.uri);
         }
-        new AlertDialog.Builder(this).setTitle("编辑「"+key+"」")
+        new AlertDialog.Builder(this).setTitle(Lang.t("编辑「")+key+Lang.t("」"))
                 .setMultiChoiceItems(labels,selected,(d,i,checked)->selected[i]=checked)
-                .setNegativeButton("取消",null).setPositiveButton("完成",(d,j)->{
+                .setNegativeButton(Lang.t("取消"),null).setPositiveButton(Lang.t("完成"),(d,j)->{
                     io.execute(()->{
                         for(int i=0;i<selected.length;i++){
                             Track t=snapshot.get(i);
@@ -351,36 +426,52 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 }).show();
     }
     void toggleLike(Track t){
+        if(t.isCloud()){cloud.toggleLike(t);return;}
         if(store.contains(FAVORITES,t))store.remove(FAVORITES,t);else store.add(FAVORITES,t);
         if(now!=null)now.refresh();
-        if(FAVORITES.equals(bucket))showPreservingScroll();
+        if(FAVORITES.equals(bucket)||store.rule(bucket)!=null)showPreservingScroll();
+    }
+    boolean canRemoveTrack(){return !bucket.isEmpty() && now==null && store.rule(bucket)==null;}
+    void removeFromList(Track t){
+        store.remove(canRemoveTrack()?bucket:FILES,t);merge();showPreservingScroll();toast(Lang.t("已移除记录，原文件保留"));
+    }
+    void addToLocalList(Track t){
+        List<String> keys=new ArrayList<>();keys.add(Lang.t("＋  新建歌单"));
+        for(String k:store.lists().keySet())if(store.rule(k)==null)keys.add(k);
+        choose(Lang.t("添加到歌单"),keys.toArray(new String[0]),at->{
+            if(at==0)makeList(t);
+            else{store.add(keys.get(at),t);toast(Lang.t("已添加至「")+keys.get(at)+Lang.t("」"));showPreservingScroll();}
+        });
     }
     void songOptions(Track t){
+        if(t.isCloud()){cloud.songOptions(t);return;}
         boolean liked=store.contains(FAVORITES,t);
-        List<String> names=new ArrayList<>(Arrays.asList(liked?"取消喜欢":"加入我喜欢","下一首播放","添加到队列","添加到歌单","歌曲信息"));
-        boolean remove=!bucket.isEmpty() && now==null;
-        if(remove)names.add(HISTORY.equals(bucket)?"移除播放记录":"从列表移除");
-        else if(store.contains(FILES,t))names.add("移除手动添加的记录");
+        List<String> names=new ArrayList<>(Arrays.asList(liked?Lang.t("取消喜欢"):Lang.t("加入我喜欢"),Lang.t("下一首播放"),Lang.t("添加到队列"),Lang.t("添加到歌单"),Lang.t("歌曲信息"),Lang.t("编辑标签"),Lang.t("匹配云端歌词"),Lang.t("音频与播放")));
+        if(canRemoveTrack())names.add(HISTORY.equals(bucket)?Lang.t("移除播放记录"):Lang.t("从列表移除"));
+        else if(store.contains(FILES,t))names.add(Lang.t("移除手动添加的记录"));
         choose(t.title,names.toArray(new String[0]),i->{
             switch(i){
-                case 0:toggleLike(t);toast(liked?"已取消喜欢":"已加入我喜欢");break;
-                case 1:if(ready()){player.insertNext(t);toast("已设为下一首");}break;
-                case 2:if(ready()){player.append(t);toast("已添加到队列");}break;
-                case 3:
-                    List<String> keys=new ArrayList<>(store.lists().keySet());keys.add(0,"＋  新建歌单");
-                    choose("添加到歌单",keys.toArray(new String[0]),at->{
-                        if(at==0)makeList(t);
-                        else{store.add(keys.get(at),t);toast("已添加至「"+keys.get(at)+"」");showPreservingScroll();}
-                    });break;
-                case 4:
-                    new AlertDialog.Builder(this).setTitle(t.title).setMessage(t.artist+"\n"+t.album+"\n"+clock(t.duration)+"\n\n"+Uri.decode(t.uri))
-                            .setPositiveButton("关闭",null).show();break;
-                case 5:store.remove(remove?bucket:FILES,t);merge();showPreservingScroll();toast("已移除记录，原文件保留");break;
+                case 0:toggleLike(t);toast(liked?Lang.t("已取消喜欢"):Lang.t("已加入我喜欢"));break;
+                case 1:if(ready()){player.insertNext(t);toast(Lang.t("已设为下一首"));}break;
+                case 2:if(ready()){player.append(t);toast(Lang.t("已添加到队列"));}break;
+                case 3:addToLocalList(t);break;
+                case 4:tools.details(t);break;
+                case 5:tools.edit(t);break;
+                case 6:cloud.userSearchLyrics(t);break;
+                case 7:AudioSettings.show(this);break;
+                case 8:removeFromList(t);break;
             }
         });
     }
+    void cloudLyricsChanged(Track t){if(now!=null&&(t==null||player!=null&&player.current()!=null&&player.current().uri.equals(t.uri)))now.invalidateLyrics();}
+    void cloudChanged(){
+        if(destroyed)return;
+        if(now!=null)now.refresh();
+        if(tab==CLOUD&&playlistId==0&&cloudQuery.isEmpty()&&(cloudMode==CloudMusic.LIKED||cloudMode==CloudMusic.ALBUMS||cloudMode==CloudMusic.ARTISTS))loadCloud();
+        else if(adapter!=null)adapter.notifyDataSetChanged();
+    }
     private void sortMenu(){
-        new AlertDialog.Builder(this).setTitle("歌曲排序").setSingleChoiceItems(SORTS,sorting,(d,i)->{
+        new AlertDialog.Builder(this).setTitle(Lang.t("歌曲排序")).setSingleChoiceItems(Lang.labels(SORTS),sorting,(d,i)->{
             d.dismiss();sorting=i;prefs.edit().putInt("sort",i).apply();merge();show();
         }).show();
     }
@@ -393,6 +484,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             Map<String,Track> all=new LinkedHashMap<>();
             for(Track t:source)all.put(t.uri,t);
             for(Track t:store.tracks(FILES))all.put(t.uri,t);
+            LocalLibrary.augment(this,all);
             ArrayList<Track> sorted=new ArrayList<>(all.values());
             Collator language=Collator.getInstance(Locale.CHINA);
             Collections.sort(sorted,(a,b)->{
@@ -403,7 +495,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             handler.post(()->{
                 if(destroyed||generation!=mergeId)return;
                 local.clear();local.addAll(sorted);
-                if(tab==LOCAL&&bucket.isEmpty())showPreservingScroll();
+                if(tab!=CLOUD)showPreservingScroll();
             });
         });
     }
@@ -419,9 +511,12 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         else scan(true);
     }
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] results) {
+        if(request==AudioSettings.VISUALIZER_PERMISSION){
+            AudioSettings.permissionResult(this,results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED);return;
+        }
         if(request!=READ_MUSIC)return;
         if(hasRead())scan(true);
-        else confirm("无法扫描音乐","扫描需要读取音频权限。也可以用文件选择器单独添加。","选择文件",()->pick(false));
+        else confirm(Lang.t("无法扫描音乐"),Lang.t("扫描需要读取音频权限。也可以用文件选择器单独添加。"),Lang.t("选择文件"),()->pick(false));
     }
     private void scan(boolean report){
         if(busy)return;
@@ -434,10 +529,10 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                     if(destroyed)return;
                     busy=false;scanned.clear();scanned.addAll(result);merge();
                     prefs.edit().putBoolean("scanned",true).apply();
-                    if(report){tab=LOCAL;filter="";bucket="";toast(result.isEmpty()?"系统媒体库中未发现音乐，可以手动添加":"扫描到 "+result.size()+" 首歌曲");}
+                    if(report){group=null;tab=LOCAL;filter="";bucket="";toast(result.isEmpty()?Lang.t("系统媒体库中未发现音乐，可以手动添加"):Lang.t("扫描到 ")+result.size()+Lang.t(" 首歌曲"));}
                     if(tab!=CLOUD)showPreservingScroll();
                 });
-            }catch(Exception ex){handler.post(()->{if(!destroyed){busy=false;toast("无法读取音乐，请检查权限或选择文件");show();}});}
+            }catch(Exception ex){handler.post(()->{if(!destroyed){busy=false;toast(Lang.t("无法读取音乐，请检查权限或选择文件"));show();}});}
         });
     }
     void pickLyrics(){
@@ -459,7 +554,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         catch(ActivityNotFoundException ex){
             i.setAction(Intent.ACTION_GET_CONTENT).setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try {startActivityForResult(i,code);}
-            catch(ActivityNotFoundException missing){toast("系统没有可用的文件管理器");}
+            catch(ActivityNotFoundException missing){toast(Lang.t("系统没有可用的文件管理器"));}
         }
     }
     void legacyChosen(boolean lyric,Uri uri){
@@ -467,6 +562,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
     }
     @Override protected void onActivityResult(int request,int status,Intent data){
         super.onActivityResult(request,status,data);
+        if(tools.result(request,status,data)||lists.result(request,status,data))return;
         if(status!=RESULT_OK||data==null||(request!=PICK_AUDIO&&request!=PICK_LYRICS))return;
         receive(request,data);
     }
@@ -483,7 +579,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 catch(SecurityException ignored){ /* Some document providers only grant temporary access. */ }
             }
         }
-        if(links.isEmpty()){toast("请选择本机文件");return;}
+        if(links.isEmpty()){toast(Lang.t("请选择本机文件"));return;}
         if(request==PICK_LYRICS){
             final String target=lyricTarget;
             Uri uri=links.iterator().next();
@@ -491,12 +587,12 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 try{
                     Lyrics parsed=Lyrics.read(this,uri);
                     if(parsed.size()==0)throw new IOException();
-                    store.link(target,uri.toString());
-                    handler.post(()->{if(!destroyed){toast("歌词已关联");if(now!=null)now.refresh();}});
-                }catch(Exception e){handler.post(()->toast("无法读取歌词，请选择 LRC 或 TXT 文件"));}
+                    Lyrics.clearOverride(this,target);store.link(target,uri.toString());
+                    handler.post(()->{if(!destroyed){toast(Lang.t("歌词已关联"));if(now!=null)now.invalidateLyrics();}});
+                }catch(Exception e){handler.post(()->toast(Lang.t("无法读取歌词，请选择 LRC 或 TXT 文件")));}
             });return;
         }
-        if(links.size()>1)toast("正在添加文件…");
+        if(links.size()>1)toast(Lang.t("正在添加文件…"));
         io.execute(()->{
             int success=0;
             for(Uri uri:links){
@@ -508,18 +604,18 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             handler.post(()->{
                 if(destroyed)return;
                 merge();switchTab(LOCAL);
-                toast(count==0?"未能读取音频，请检查格式或权限":"已添加 "+count+" 首歌曲"+(count<links.size()?"，部分文件读取失败":""));
+                toast(count==0?Lang.t("未能读取音频，请检查格式或权限"):Lang.t("已添加 ")+count+Lang.t(" 首歌曲")+(count<links.size()?Lang.t("，部分文件读取失败"):""));
             });
         });
     }
 
     private void importCloudId(){
-        prompt("打开网易云歌单","输入歌单 ID 或分享链接","","打开",value->{
+        prompt(Lang.t("打开网易云歌单"),Lang.t("输入歌单 ID 或分享链接"),"",Lang.t("打开"),value->{
             java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|[?&]id=|/playlist/)([0-9]{1,18})(?:\\D|$)").matcher(value);
-            if(!m.find()){toast("请填写数字 ID 或包含 id 的歌单链接");return;}
+            if(!m.find()){toast(Lang.t("请填写数字 ID 或包含 id 的歌单链接"));return;}
             long id=Long.parseLong(m.group(1));
-            if(id==0){toast("歌单 ID 无效");return;}
-            listReturnPage=page;page=0;playlistId=id;cloudTitle="歌单 · "+id;loadCloud();
+            if(id==0){toast(Lang.t("歌单 ID 无效"));return;}
+            listReturnPage=page;page=0;playlistId=id;cloudTitle=Lang.t("歌单 · ")+id;loadCloud();
         });
     }
 
@@ -531,13 +627,13 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         if(!destroyed && !isFinishing())passwordPrompt=new AccountLogin(this,success);
     }
     private void account(){
-        if(CloudMusic.isRestoring()){toast("正在恢复登录状态");return;}
+        if(CloudMusic.isRestoring()){toast(Lang.t("正在恢复登录状态"));return;}
         if(!CloudMusic.signed()){login(null);return;}
         CloudSession.Profile u=CloudMusic.currentUser();
-        choose(u==null?"网易云音乐":u.nickname,new String[]{"我的歌单","喜欢的音乐","每日推荐","云端最近播放","播放音质","退出登录"},i->{
+        choose(u==null?Lang.t("网易云音乐"):u.nickname,new String[]{Lang.t("我的歌单"),Lang.t("喜欢的音乐"),Lang.t("每日推荐"),Lang.t("云端最近播放"),Lang.t("播放音质"),Lang.t("退出登录")},i->{
             if(i<=3){cloudCategory(new int[]{CloudMusic.PERSONAL,CloudMusic.LIKED,CloudMusic.DAILY,CloudMusic.RECENT}[i]);}
             else if(i==4)quality();
-            else confirm("退出网易云音乐？","将清除本机登录信息并停止当前云端播放。本地歌单和播放记录会保留。","退出登录",this::logout);
+            else confirm(Lang.t("退出网易云音乐？"),Lang.t("将清除本机登录信息并停止当前云端播放。本地歌单和播放记录会保留。"),Lang.t("退出登录"),this::logout);
         });
     }
     private void logout(){
@@ -547,22 +643,23 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         playlistId=0;page=0;cloudMode=0;
         if(tab==CLOUD)loadCloud();else show();
     }
-    private void login(Runnable after){
-        if(CloudMusic.isRestoring()){toast("正在恢复登录状态，请稍后重试");return;}
+    void login(Runnable after){
+        if(CloudMusic.isRestoring()){toast(Lang.t("正在恢复登录状态，请稍后重试"));return;}
         if(CloudMusic.signed()){if(after!=null)after.run();return;}
         if(qrDialog!=null)qrDialog.close();
         qrDialog=new QrLogin(this,()->{
-            toast("已登录 · "+CloudMusic.currentUser().nickname);
+            toast(Lang.t("已登录 · ")+CloudMusic.currentUser().nickname);
             if(after!=null){after.run();if(tab==CLOUD)loadCloud();}
             else cloudCategory(CloudMusic.PERSONAL);
         });
     }
-    private void quality(){
-        new AlertDialog.Builder(this).setTitle("云端播放音质")
-            .setSingleChoiceItems(CloudMusic.QUALITY,prefs.getInt("quality",0),(d,i)->{
+    void quality(){
+        new AlertDialog.Builder(this).setTitle(Lang.t("云端播放音质"))
+            .setSingleChoiceItems(Lang.labels(CloudMusic.QUALITY),prefs.getInt("quality",2),(d,i)->{
                 d.dismiss();prefs.edit().putInt("quality",i).apply();
-                toast("下一首生效，实际音质取决于账号权限和设备解码能力");
-            }).setNegativeButton("取消",null).show();
+                if(player!=null)player.reloadQuality();
+                toast(Lang.t("已切换音质，实际音质取决于账号权限和设备解码能力"));
+            }).setNegativeButton(Lang.t("取消"),null).show();
     }
     private void cloudCategory(int mode){
         if(mode>=CloudMusic.PERSONAL&&!CloudMusic.signed()){login(()->{cloudMode=mode;cloudQuery="";playlistId=0;page=0;});return;}
@@ -588,7 +685,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                     handler.post(()->completeCloud(ticket,result.rows,null,result.more));
                 }else{
                     if(selected>=CloudMusic.PERSONAL&&id==0&&q.isEmpty()){
-                        handler.post(()->completeCloud(ticket,Collections.emptyList(),"请登录网易云音乐查看个人曲库",false));return;
+                        handler.post(()->completeCloud(ticket,Collections.emptyList(),Lang.t("请登录网易云音乐查看个人曲库"),false));return;
                     }
                     List<CloudCatalog.Item> data=id>0?CloudCatalog.playlist(id):!q.isEmpty()?CloudCatalog.search(q):
                             selected==1?CloudCatalog.charts():CloudCatalog.discover();
@@ -598,12 +695,12 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 handler.post(()->{
                     if(destroyed||ticket!=requestId)return;
                     CloudMusic.logout(this);
-                    completeCloud(ticket,Collections.emptyList(),"登录已过期，请重新扫码",false);
+                    completeCloud(ticket,Collections.emptyList(),Lang.t("登录已过期，请重新扫码"),false);
                 });
             }catch(Exception e){
                 String message=(e instanceof javax.net.ssl.SSLException)?
-                        "此设备无法建立安全连接，请检查日期或系统证书。":
-                        "请检查网络或账号权限。也可以继续播放本地音乐。";
+                        Lang.t("此设备无法建立安全连接，请检查日期或系统证书。"):
+                        Lang.t("请检查网络或账号权限。也可以继续播放本地音乐。");
                 handler.post(()->completeCloud(ticket,Collections.emptyList(),message,false));
             }
         });
@@ -624,16 +721,16 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             if(p!=null && !p.avatar.isEmpty())covers.load(avatar,new CloudCatalog.Item(p.userId,p.nickname,"",p.avatar,true),dp(44));
             gap(profile,10);
             LinearLayout words=put(profile,box(true),0,AUTO,1);
-            String who=p!=null?p.nickname:signed?"网易云音乐":"登录网易云音乐";
+            String who=p!=null?p.nickname:signed?Lang.t("网易云音乐"):Lang.t("登录网易云音乐");
             put(words,text(who,15,INK,true),FILL,AUTO);
-            put(words,text(signed?"个人曲库和播放设置":"扫码连接个人曲库",12,SUB,false),FILL,AUTO);
-            put(profile,text(signed?"账号管理":"扫码登录",13,ACCENT,true),AUTO,FILL);
+            put(words,text(signed?Lang.t("个人曲库和播放设置"):Lang.t("扫码连接个人曲库"),12,SUB,false),FILL,AUTO);
+            put(profile,text(signed?Lang.t("账号管理"):Lang.t("扫码登录"),13,ACCENT,true),AUTO,FILL);
             gap(head,12);
             HorizontalScrollView view=put(head,new HorizontalScrollView(this),FILL,44);
             view.setHorizontalScrollBarEnabled(false);
             LinearLayout switcher=box(false);view.addView(switcher);
-            int[] categories=signed?new int[]{2,5,3,4,0,1}:new int[]{0,1};
-            String[] names={"推荐歌单","排行榜","我的歌单","每日推荐","最近播放","我喜欢"};
+            int[] categories=signed?new int[]{2,5,3,4,13,6,7,8,9,10,11,12,0,1}:new int[]{0,1};
+            String[] names=Lang.labels(CloudMusic.CATEGORIES);
             for(int index:categories){
                 TextView category=put(switcher,button(names[index],index==cloudMode?ACCENT:PANEL,index==cloudMode?BG:SUB,
                         v->cloudCategory(index)),AUTO,FILL);
@@ -642,35 +739,36 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             }
             LinearLayout entry=put(head,box(false),FILL,50);
             put(entry,text(names[cloudMode],16,INK,true),0,FILL,1);
-            put(entry,button("打开歌单 ID",0,AQUA,v->importCloudId()),AUTO,46);
+            put(entry,button(Lang.t("打开歌单 ID"),0,AQUA,v->importCloudId()),AUTO,46);
         }else{
-            TextView note=words(signed?"点击曲目即可在应用内播放":"登录网易云音乐后即可在应用内播放",13,SUB);
+            TextView note=words(signed?Lang.t("点击曲目即可在应用内播放"):Lang.t("登录网易云音乐后即可在应用内播放"),13,SUB);
             pad(note,0,8);put(head,note,FILL,AUTO);note.setOnClickListener(v->account());
         }
-        if(cloudLoading){empty(head,"正在加载…","",null,null);return;}
+        if(cloudLoading){empty(head,Lang.t("正在加载…"),"",null,null);return;}
         if(cloudError!=null){
-            boolean auth=cloudError.contains("登录");
-            empty(head,auth?"需要登录":"云音乐暂时不可用",cloudError,auth?"扫码登录":"重试",v->{if(auth)login(null);else loadCloud();});
+            boolean auth=cloudError.contains("登录")||cloudError.toLowerCase(Locale.ROOT).contains("sign in")||cloudError.startsWith("Session expired");
+            empty(head,auth?Lang.t("需要登录"):Lang.t("云音乐暂时不可用"),cloudError,auth?Lang.t("扫码登录"):Lang.t("重试"),v->{if(auth)login(null);else loadCloud();});
             return;
+        }
+        if(signed&&cloudData!=null&&!cloudData.isEmpty()&&cloudData.get(0).song!=null){
+            put(head,button(Lang.t("筛选、排序与随机播放"),PANEL,ACCENT,v->cloud.playlistOptions(cloudMode,playlistId,cloudQuery,cloudData)),FILL,44);
+            gap(head,6);
         }
         if(page>0||hasMore){
             LinearLayout pager=put(head,box(false),FILL,48);
-            if(page>0)put(pager,button("上一页",PANEL,SUB,v->{page--;loadCloud();}),AUTO,38);
-            TextView num=put(pager,text("第 "+(page+1)+" 页",13,HINT,false),0,FILL,1);num.setGravity(Gravity.CENTER);
-            if(hasMore)put(pager,button("下一页",PANEL,SUB,v->{page++;loadCloud();}),AUTO,38);
+            if(page>0)put(pager,button(Lang.t("上一页"),PANEL,SUB,v->{page--;loadCloud();}),AUTO,38);
+            TextView num=put(pager,text(Lang.t("第 ")+(page+1)+Lang.t(" 页"),13,HINT,false),0,FILL,1);num.setGravity(Gravity.CENTER);
+            if(hasMore)put(pager,button(Lang.t("下一页"),PANEL,SUB,v->{page++;loadCloud();}),AUTO,38);
         }
-        if(cloudData==null||cloudData.isEmpty())empty(head,"暂时没有内容","可以换个关键词搜索","搜索",v->search());
+        if(cloudData==null||cloudData.isEmpty())empty(head,Lang.t("暂时没有内容"),Lang.t("可以换个关键词搜索"),Lang.t("搜索"),v->search());
         else adapter.online.addAll(cloudData);
     }
     private void playCloud(List<CloudCatalog.Item> results,int at){
-        final List<Track> items=new ArrayList<>();
-        for(CloudCatalog.Item row:results)if(row.song!=null)items.add(row.song);
-        if(at<0||at>=items.size())return;
-        login(()->{if(ready()){player.play(items,at);showNow();}});
+        cloud.play(results,at,cloudMode,playlistId,cloudQuery,page);
     }
-    private void openUrl(String url){
+    void openUrl(String url){
         try {startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}
-        catch(ActivityNotFoundException e){toast("请先安装浏览器或相应的应用");}
+        catch(ActivityNotFoundException e){toast(Lang.t("请先安装浏览器或相应的应用"));}
     }
     private void openCloud(String type,long id){
         Intent target=new Intent(Intent.ACTION_VIEW,Uri.parse("orpheus://"+type+"/"+id));
@@ -690,7 +788,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             LinearLayout stack=put(line,box(true),0,AUTO,1);
             title=put(stack,text("",16,INK,false),FILL,AUTO);gap(stack,3);
             subtitle=put(stack,text("",13,SUB,false),FILL,AUTO);
-            action=put(line,icon("more",22,SUB,"歌曲选项",null),48,48);
+            action=put(line,icon("more",22,SUB,Lang.t("歌曲选项"),null),48,48);
             action.setFocusable(false);line.setTag(this);
         }
     }
@@ -704,6 +802,7 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             if(n<0||n>=getCount())return;
             if(online.isEmpty()){play(n);return;}
             CloudCatalog.Item s=online.get(n);
+            if(cloud.openEntity(s))return;
             if(s.playlist){listReturnPage=page;page=0;playlistId=s.id;cloudTitle=s.title;loadCloud();}
             else playCloud(online,n);
         }
@@ -713,27 +812,27 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 Track s=songs.get(n);
                 boolean current=player!=null && player.current()!=null && s.uri.equals(player.current().uri);
                 row.title.setText(s.title);row.title.setTextColor(current?ACCENT:INK);
-                row.subtitle.setText(s.artist+(s.duration>0?"  ·  "+clock(s.duration):""));
+                row.subtitle.setText(Lang.artist(s.artist)+(s.duration>0?"  ·  "+clock(s.duration):""));
                 row.image.setImageDrawable(new Sleeve(false,dp(10),s.title.hashCode()));
                 covers.load(row.image,s,dp(56));
                 row.action.setImageDrawable(new Art("more",SUB));
                 row.action.setBackground(touch(0,24));
-                row.action.setContentDescription(s.title+" 的选项");row.action.setOnClickListener(v->songOptions(s));
+                row.action.setContentDescription(s.title+Lang.t(" 的选项"));row.action.setOnClickListener(v->songOptions(s));
             }else{
                 CloudCatalog.Item s=online.get(n);
                 row.title.setText(s.title);row.title.setTextColor(INK);
-                row.subtitle.setText(s.subtitle.isEmpty()?"网易云音乐":s.subtitle);
+                row.subtitle.setText(s.subtitle.isEmpty()?Lang.t("网易云音乐"):s.subtitle);
                 row.image.setImageDrawable(new Sleeve(false,dp(10),n));covers.load(row.image,s,dp(56));
-                row.action.setImageDrawable(new Art(s.playlist?"right":"more",HINT));
-                row.action.setContentDescription(s.playlist?"查看歌单":"歌曲选项");
-                row.action.setOnClickListener(v->{if(s.playlist)click(n);else songOptions(s.song);});
+                row.action.setImageDrawable(new Art(s.song==null?"right":"more",HINT));
+                row.action.setContentDescription(s.kind==CloudCatalog.ALBUM?Lang.t("查看专辑"):s.kind==CloudCatalog.ARTIST?Lang.t("查看歌手"):s.playlist?Lang.t("查看歌单"):Lang.t("歌曲选项"));
+                row.action.setOnClickListener(v->{if(s.song==null)click(n);else songOptions(s.song);});
             }
             return row.line;
         }
     }
     private boolean ready(){
         if(player!=null)return true;
-        toast("播放器正在初始化，请稍后重试");return false;
+        toast(Lang.t("播放器正在初始化，请稍后重试"));return false;
     }
     private void play(int at){
         if(!ready() || at<0 || at>=adapter.songs.size())return;
@@ -742,18 +841,18 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
         else player.play(selected,at);
     }
     private void buildMini(){
-        mini.setBackgroundColor(0xff2a293f);mini.setPadding(dp(16),0,dp(6),0);
+        mini.setBackgroundColor(PANEL);mini.setPadding(dp(16),0,dp(6),0);
         mini.setOnClickListener(v->showNow());
         miniArt=put(mini,new Cover(this,dp(9)),42,42);gap(mini,12);
         LinearLayout stack=put(mini,box(true),0,AUTO,1);
         miniTitle=put(stack,text("",15,INK,true),FILL,AUTO);
         miniSubtitle=put(stack,text("",12,SUB,false),FILL,AUTO);
-        miniPlay=put(mini,icon("play",26,ACCENT,"播放",v->{if(ready()){if(player.current()!=null && player.current().isCloud() && !player.isPlaying())login(()->player.toggle());else player.toggle();}}),48,48);
-        put(mini,icon("next",22,INK,"下一首",v->{if(ready())player.next();}),48,48);
-        put(mini,icon("lists",22,INK,"播放队列",v->showQueue()),48,48);
+        miniPlay=put(mini,icon("play",26,ACCENT,Lang.t("播放"),v->{if(ready()){if(player.current()!=null && player.current().isCloud() && !player.isPlaying())login(()->player.toggle());else player.toggle();}}),48,48);
+        put(mini,icon("next",22,INK,Lang.t("下一首"),v->{if(ready())player.next();}),48,48);
+        put(mini,icon("lists",22,INK,Lang.t("播放队列"),v->showQueue()),48,48);
         mini.setVisibility(View.GONE);
     }
-    private void showNow(){
+    void showNow(){
         if(now!=null || player==null || player.current()==null)return;
         pendingNow=false;base.setVisibility(View.GONE);
         now=new NowPlaying(this);put(root,now.root,FILL,FILL);
@@ -775,15 +874,16 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
             if(queueDialog!=null)queueDialog.dismiss();
         }else{
             mini.setVisibility(View.VISIBLE);
-            miniTitle.setText(current.title);
-            miniSubtitle.setText(player.isPreparing()?"正在载入…":current.artist);
+            Track shown=LocalLibrary.display(this,current);
+            miniTitle.setText(shown.title);
+            miniSubtitle.setText(player.isPreparing()?Lang.t("正在载入…"):Lang.artist(shown.artist));
             if(!current.uri.equals(miniUri)){
                 miniUri=current.uri;
                 miniArt.setImageDrawable(new Sleeve(false,dp(9),current.title.hashCode()));
                 covers.load(miniArt,current,dp(56));
             }
             miniPlay.setImageDrawable(new Art(player.isPlaying()?"pause":"play",ACCENT));
-            miniPlay.setContentDescription(player.isPlaying()?"暂停":"播放");
+            miniPlay.setContentDescription(player.isPlaying()?Lang.t("暂停"):Lang.t("播放"));
             if(pendingNow)showNow();else if(now!=null)now.refresh();
         }
         if(adapter!=null && tab!=CLOUD)adapter.notifyDataSetChanged();
@@ -800,22 +900,24 @@ public final class MainActivity extends Ui implements PlayerService.Listener {
                 Track t=player.queue().get(n);
                 LinearLayout l=box(false);l.setPadding(dp(18),dp(4),dp(8),dp(4));
                 boolean current=player.index()==n;
-                put(l,text(""+(n+1),12,current?ACCENT:HINT,false),34,48);
+                put(l,text("≡ "+(n+1),14,current?ACCENT:HINT,false),44,48);
                 LinearLayout info=put(l,box(true),0,AUTO,1);
                 put(info,text(t.title,15,current?ACCENT:INK,current),FILL,AUTO);
-                put(info,text(t.artist,12,SUB,false),FILL,AUTO);
-                ImageView remove=put(l,icon("close",18,SUB,"移出队列",v->{
+                put(info,text(Lang.artist(t.artist),12,SUB,false),FILL,AUTO);
+                ImageView remove=put(l,icon("close",18,SUB,Lang.t("移出队列"),v->{
                     if(player!=null && n<getCount())player.removeAt(n);
                 }),48,48);
                 remove.setFocusable(false);return l;
             }
         };
         queue.setAdapter(queueAdapter);
+        new DragRows(queue,(from,to)->{if(player!=null)player.move(from,to);});
         queue.setOnItemClickListener((l,v,i,id)->{if(player!=null)player.playAt(i);});
         queue.setSelection(Math.max(0,player.index()-2));
-        queueDialog=new AlertDialog.Builder(this).setTitle("播放队列").setView(queue)
-                .setPositiveButton("完成",null).setNeutralButton("清空队列",(d,i)->
-                    confirm("清空队列？","将停止播放并清空当前队列。","清空",()->{if(player!=null)player.clear();})).create();
+        queueDialog=new AlertDialog.Builder(this).setTitle(Lang.t("播放队列")).setView(queue)
+                .setNegativeButton(Lang.t("存为歌单"),(d,i)->{if(player!=null)lists.create(player.queue());})
+                .setPositiveButton(Lang.t("完成"),null).setNeutralButton(Lang.t("清空队列"),(d,i)->
+                    confirm(Lang.t("清空队列？"),Lang.t("将停止播放并清空当前队列。"),Lang.t("清空"),()->{if(player!=null)player.clear();})).create();
         queueDialog.setOnDismissListener(d->{queueDialog=null;queueAdapter=null;});
         queueDialog.show();
     }

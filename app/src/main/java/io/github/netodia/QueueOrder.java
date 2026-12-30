@@ -14,6 +14,22 @@ final class QueueOrder {
         shuffled = null;
     }
 
+    /** A preload must not consume the next shuffle slot. */
+    int peek(int size, int index, int mode) {
+        if (mode != SHUFFLE || size <= 0 || index < 0 || index >= size) {
+            return next(size, index, mode, true);
+        }
+        step(size, index, 0);
+        return shuffled[(cursor + 1) % size];
+    }
+
+    static int afterMove(int index, int from, int to) {
+        if (index == from) return to;
+        if (index > from && index <= to) return index - 1;
+        if (index < from && index >= to) return index + 1;
+        return index;
+    }
+
     int next(int size, int index, int mode, boolean automatic) {
         if (size <= 0) return -1;
         if (index < 0 || index >= size) return 0;

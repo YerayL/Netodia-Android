@@ -43,6 +43,16 @@ public final class LyricsTest {
         equal(1, timed.current(10000));
         equal(0, timed.current(3400));
         equal(-1, timed.current(-1));
+        Lyrics roundTrip = Lyrics.parse(timed.asLrc());
+        equal("A\nB", roundTrip.line(0));
+        equal(-1, roundTrip.current(6500));
+        equal(10000, roundTrip.timeMs(1));
+        Lyrics aligned = Lyrics.parseCloud("[00:01]A\n[00:03]B","[00:01.02]甲\n[00:03]乙","[00:03]b");
+        equal(2, aligned.size());
+        equal("A\n甲", aligned.line(0));
+        equal("B\nb\n乙", aligned.line(1));
+        equal("A", Lyrics.parseCloud("[00:01]A","[00:05]乙","").line(0));
+        equal("A\n甲", Lyrics.parseCloud("A","甲",null).line(0));
         equal(0, Lyrics.parse("[offset:+1000]\n[00:00.5] C").timeMs(0));
         equal(4530956, Lyrics.parse("[OFFSET:-500]\n[75:30.4567] C").timeMs(0));
         equal("A B\nC^D", Lyrics.parse("[00:00]<00:00>A <00:01.1>B ^ C^D").line(0));

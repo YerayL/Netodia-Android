@@ -9,8 +9,33 @@ import android.os.Build;
 
 /** Small scalable symbols drawn using the same primitives on Jelly Bean and later. */
 final class Art extends Drawable {
-    static final int BG=0xff181825, PANEL=0xff242436, SOFT=0xff313244, INK=0xfff1efff,
+    static int BG=0xff181825, PANEL=0xff242436, SOFT=0xff313244, INK=0xfff1efff,
             SUB=0xffb0b1ca, HINT=0xff9698b4, ACCENT=0xffcba6f7, AQUA=0xff8bd5da, ROSE=0xfff1a9c2;
+    static void configure(MainActivity a){
+        android.content.SharedPreferences p=a.getSharedPreferences("ui",0);
+        int theme=p.getInt("theme",0);
+        boolean light=theme==1||theme==3&&(a.getResources().getConfiguration().uiMode&48)==16;
+        BG=light?0xfff7f6fc:theme==2?0xff000000:0xff181825;
+        PANEL=light?0xffebeaf5:theme==2?0xff111117:0xff242436;
+        SOFT=light?0xffdcdbea:theme==2?0xff26262b:0xff313244;
+        INK=light?0xff232233:0xfff1efff;
+        SUB=light?0xff55546b:0xffb0b1ca;
+        HINT=light?0xff64627c:0xff9698b4;
+        AQUA=light?0xff066f78:0xff8bd5da;
+        ROSE=light?0xffab3059:0xfff1a9c2;
+        int[] accents=light?new int[]{0xff69449b,0xff00736a,0xffab3059,0xff2454ae,0xff934609}
+                :new int[]{0xffcba6f7,0xff7ce2cc,0xffffabc4,0xff91c5ff,0xffffc484};
+        ACCENT=accents[Math.max(0,Math.min(accents.length-1,p.getInt("accent",0)))];
+        if(light)a.setTheme(android.os.Build.VERSION.SDK_INT>=21?android.R.style.Theme_Material_Light_NoActionBar:android.R.style.Theme_Holo_Light_NoActionBar);
+        a.scale=p.getInt("scale",100)/100f;
+        Lang.configure(p);
+    }
+    static int blend(int base,int color,int percent){
+        int r=100-percent;
+        return Color.rgb((Color.red(base)*r+Color.red(color)*percent)/100,
+                (Color.green(base)*r+Color.green(color)*percent)/100,
+                (Color.blue(base)*r+Color.blue(color)*percent)/100);
+    }
     private final String key;
     private final int color;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -92,7 +117,7 @@ final class Art extends Drawable {
         c.restoreToCount(save);
     }
 
-    static final class Cover extends ImageView {
+    static class Cover extends ImageView {
         private final Path clip = new Path();
         private final float radius;
         Cover(Context context) { this(context,0); }

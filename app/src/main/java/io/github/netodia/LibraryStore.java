@@ -22,15 +22,64 @@ final class LibraryStore extends SQLiteOpenHelper {
     }
 
     private LibraryStore(Context c) {
-        super(c, "library.db", null, 1);
+        super(c, "library.db", null, 2);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE tracks (id INTEGER PRIMARY KEY AUTOINCREMENT, bucket TEXT NOT NULL, uri TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(bucket,uri))");
-        db.execSQL("CREATE TABLE lists (name TEXT PRIMARY KEY)");
+        db.execSQL("CREATE TABLE lists (name TEXT PRIMARY KEY, rule TEXT, art BLOB)");
         db.execSQL("CREATE TABLE lyrics (uri TEXT PRIMARY KEY, link TEXT NOT NULL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if(oldVersion<2){
+            db.execSQL("ALTER TABLE lists ADD COLUMN rule TEXT");
+            db.execSQL("ALTER TABLE lists ADD COLUMN art BLOB");
+        }
+    }
+
+    String rule(String name){
+        if(name.isEmpty()||name.startsWith(":"))return null;
+        Cursor c=getReadableDatabase().rawQuery("SELECT rule FROM lists WHERE name=?",new String[]{name});
+        try{return c.moveToFirst()?c.getString(0):null;}finally{c.close();}
+    }
+
+    void rule(String name,String json){
+        ContentValues v=new ContentValues();v.put("rule",json);
+        getWritableDatabase().update("lists",v,"name=?",new String[]{name});
+    }
+
+    byte[] artwork(String name){
+        Cursor c=getReadableDatabase().rawQuery("SELECT art FROM lists WHERE name=?",new String[]{name});
+        try{return c.moveToFirst()&&!c.isNull(0)?c.getBlob(0):null;}finally{c.close();}
+    }
+
+    void artwork(String name,byte[] jpeg){
+        ContentValues v=new ContentValues();v.put("art",jpeg);
+        getWritableDatabase().update("lists",v,"name=?",new String[]{name});
+    }
+
+    boolean rename(String name,String to){
+        if(to.isEmpty()||to.startsWith(":")||name.startsWith(":"))return false;
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            ContentValues v=new ContentValues();v.put("name",to);
+            if(db.updateWithOnConflict("lists",v,"name=?",new String[]{name},SQLiteDatabase.CONFLICT_IGNORE)!=1)return false;
+            v.clear();v.put("bucket",to);
+            db.update("tracks",v,"bucket=?",new String[]{name});
+            db.setTransactionSuccessful();
+            return true;
+        }finally{db.endTransaction();}
+    }
+
+    void replaceList(String name,List<Track> items){
+        if(name.startsWith(":"))return;
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{
+            db.delete("tracks","bucket=?",new String[]{name});
+            for(Track t:items)add(name,t);
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+    }
 
     static void record(Context context, Track t) {
         if (t == null) return;
